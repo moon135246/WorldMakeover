@@ -1,0 +1,257 @@
+#pragma once
+#include "HunterRoster.h"
+#include <algorithm>
+#include <bit>
+#include <cwctype>
+#include <set>
+
+namespace wm::wardrobe {
+enum class Tab { All, Installed, Presets, Singles };
+constexpr int visibleRows=9;
+struct Row {
+    const Donor* donor{};
+    const Suit* suit{};
+    std::wstring title, model;
+    unsigned installed{};
+    bool preset{};
+    bool operator==(const Row&) const=default;
+    bool allows(int i) const {
+        if(i<0) return !suit || (donor?donor->complete():
+            std::find(suit->ids.begin(),suit->ids.end(),-1)==suit->ids.end());
+        return i<5 && suit && (donor?!donor->pieces[i].empty():suit->ids[i]>=0);
+    }
+};
+struct Target {
+    std::string key;
+    std::wstring label;
+    bool live{};
+    int seat{-1};
+    uint64_t generation{};
+    bool operator==(const Target&) const=default;
+    bool personal() const {return isPersonal(key);}
+    bool group() const {return key=="peers";}
+    bool npc() const {return key!="self" && !group() && !personal();}
+    const HunterView* current(const RosterView& roster) const {
+        if(npc() || group())return nullptr;
+        int k=personal()?seat:roster.self;
+        if(k<0 || k>=16 || !roster.rows[k].generation)return nullptr;
+        const auto& h=roster.rows[k];
+        if(personal() && (h.local || h.generation!=generation))return nullptr;
+        return &h;
+    }
+    const NpcRule* effective(const Rules& config,const NpcStatus& state) const {
+        return npcId(key)?npcRule(config,key,state.body):npcRule(config,"",key);
+    }
+};
+inline std::wstring fold(std::wstring s) {
+    for(wchar_t& c:s) c=static_cast<wchar_t>(std::towlower(c));
+    return s;
+}
+inline std::wstring shortName(const Suit& suit) {
+    std::wstring name=suit.name;
+    if(name.ends_with(L"服装")) name.resize(name.size()-2);
+    return name;
+}
+inline std::wstring sex(const Donor* d) {
+    return d && d->path.starts_with("set:m:")?L"男装":L"女装";
+}
+inline const Suit* forId(int part,int id) {return suitById(part,id);}
+inline Slots hunterSlots(const Rules& c,const Target& target) {
+    if(target.personal())return combine(c.peers,personalRule(target.seat,target.generation));
+    return target.key=="self"?c.self:c.peers;
+}
+inline std::wstring seatName(int seat) {
+    return std::wstring(seat+1<10?L"0":L"")+std::to_wstring(seat+1)+L" 号";
+}
+inline const wchar_t* sceneLabel(SceneKind kind) {
+    return kind==SceneKind::Gathering?L"集会猎人":kind==SceneKind::Quest?L"任务区域猎人":L"同场猎人";
+}
+inline std::wstring shortId(int part,int id) {
+    if(id<0)return L"等待读取";
+    if(auto suit=forId(part,id))return shortName(*suit);
+    if(auto a=armorId(part,id))return wide(a->model);
+    return L"#"+std::to_wstring(id);
+}
+inline std::vector<Target> targets(const Rules& config) {
+    std::vector<Target> result{{"self",L"本地猎人"},{"peers",L"全体同场猎人 · 仅本机显示"}};
+    if(auto live=hunterViews.load()){
+        for(auto& h:live->rows)if(h.generation && !h.local && h.slot>=0 && h.slot!=live->self){
+            auto label=std::wstring(sceneLabel(live->scene))+L"  "+seatName(h.slot);
+            label+=h.sex=='f'?L" · 女装":h.sex=='m'?L" · 男装":L" · 等待装配";
+            if(h.original[1]>=0)label+=L"  "+shortId(1,h.original[1]);
+            result.push_back({personKey(h.slot,h.generation),label,true,h.slot,h.generation});
+        }
+    }
+    const auto hunters=result.size();
+    std::set<std::string> listed;
+    auto add=[&](const std::string& key) {
+        if(listed.insert(key).second) result.push_back({key,npcLabel(key)+(npcId(key)?L"":L" · 模型规则"),
+                                                        !npcStatus(key).body.empty()});
+    };
+    for(const auto& path:npcBodies) {
+        if(path.starts_with("npc\\npcbs\\")) {
+            auto owners=npcOwners(path);
+            for(const auto& id:owners) add(id);
+            if(owners.empty() || config.npc.contains(path)) add(path);
+        } else {
+            auto id=path.substr(4,6),stem=path.substr(path.find_last_of('\\')+1);
+            add(id);
+            if(stem!=id || config.npc.contains(path)) add(path);
+        }
+    }
+    for(const auto& [id,rule]:config.npcById) add(id);
+    for(const auto& [body,rule]:config.npc) add(body);
+    auto rank=[&](const Target& t) {
+        bool specific=npcId(t.key),saved=config.npcById.contains(t.key) || config.npc.contains(t.key);
+        return std::tuple{!t.live,!specific,!saved,t.key};
+    };
+    std::sort(result.begin()+hunters,result.end(),[&](const Target& a,const Target& b){return rank(a)<rank(b);});
+    return result;
+}
+struct Catalog {
+    std::set<std::wstring> presets;
+    void scan() {
+        presets.clear();
+        std::error_code ec;
+        auto root=nativeRoot/L"plugins"/L"WorldDiff"/L"Presets";
+        for(fs::directory_iterator i(root,fs::directory_options::skip_permission_denied,ec),end;
+            !ec && i!=end;i.increment(ec))
+            if(fold(i->path().extension().wstring())==L".wdp" && i->is_regular_file(ec))
+                presets.insert(fold(i->path().stem().wstring()));
+    }
+    std::vector<Row> rows(bool npc,bool male,Tab tab,std::wstring query,const std::vector<Row>* knownSingles=nullptr) const {
+        query=fold(std::move(query));
+        std::vector<Row> result;
+        auto add=[&](Row r) {
+            if(tab==Tab::Installed && !r.installed) return;
+            if(tab==Tab::Presets && !r.preset) return;
+            if(!query.empty() && fold(r.title+L" "+r.model).find(query)==std::wstring::npos) return;
+            result.push_back(std::move(r));
+        };
+        if(tab==Tab::Singles && npc) {
+            // Embedded pages use the worker’s immutable labels. Never read its live NPC owner map.
+            if(knownSingles){for(auto& single:*knownSingles)add(single);return result;}
+            for(const auto& d:donors) if(!d.suit) {
+                if(d.path.starts_with("npc\\npcbs\\")) {
+                    for(const auto& name:npcChoices(d.path)) add({&d,nullptr,name,L"NPC",1});
+                } else if(d.path.starts_with("pl\\")) {
+                    std::wstring model=wide(d.path.substr(11,10));
+                    add({&d,nullptr,d.label,model,1,presets.contains(model)});
+                } else add({&d,nullptr,npcLabel(d.path),L"NPC",1});
+            }
+            return result;
+        }
+        for(const auto& s:suits) {
+            const auto female=findDonor("set:f:"+std::string(s.model));
+            const auto man=findDonor("set:m:"+std::string(s.model));
+            if(!female || !man) continue;
+            const auto d=male?man:female;
+            const auto model=wide(s.model);
+            add({npc?d:nullptr,&s,s.name,model,npc?d->installed:(female->installed|man->installed),
+                 presets.contains(model)});
+        }
+        // Keep complete installed rows first and preserve the armor table order
+        // within each group. A preset may outlive its local mesh files.
+        auto rank=[](const Row& r) {
+            return r.installed==31?0:r.installed?1:r.preset?2:3;
+        };
+        std::stable_sort(result.begin(),result.end(),[&](const Row& a,const Row& b){return rank(a)<rank(b);});
+        return result;
+    }
+};
+struct Wearing {
+    const Donor* base{};
+    std::array<const Donor*,5> sources{};
+    std::array<const Suit*,5> series{};
+    bool inherited{};
+    bool mixed(int i) const {return sources[i] && sources[i]!=base;}
+    bool mixed() const {
+        return std::any_of(sources.begin(),sources.end(),[&](auto d){return d && d!=base;});
+    }
+    bool on(const Row& row,int i) const {
+        if(!row.suit) return base==row.donor;
+        if(!row.allows(i)) return false;
+        if(i<0) {
+            for(int n=0;n<5;n++) if(!on(row,n)) return false;
+            return true;
+        }
+        return row.donor?sources[i]==row.donor:(series[i] && series[i]->ids[i]==row.suit->ids[i]);
+    }
+    Wearing(const Target& t,const NpcStatus& state,const Rules& config) {
+        if(t.npc()) {
+            auto rule=t.effective(config,state);
+            if(!rule || rule->base=="-") return;
+            base=findDonor(rule->base);
+            inherited=npcId(t.key) && !config.npcById.contains(t.key);
+            if(!base || !base->suit) return;
+            for(int i=0;i<5;i++) {
+                sources[i]=findDonor(rule->source(i));
+                if(sources[i]) series[i]=sources[i]->suit;
+            }
+        } else {
+            auto slots=hunterSlots(config,t);auto live=hunterViews.load();
+            if(t.personal() && (!live || !t.current(*live)))return;
+            for(int i=0;i<5;i++){
+                auto code=slots[i];
+                if(code==copyLocal && live && live->self>=0)code=live->rows[live->self].actual[i];
+                series[i]=forId(i,code);
+            }
+        }
+    }
+};
+enum class Action { Equip, RestoreSlot, RestoreSet, Follow, Native, Copy, Inherit };
+inline EditResult peerEdit(Slots& slots,bool personal,Action act,int part,const Row* row=nullptr){
+    if(part < -1 || part>=5 || (!personal && act==Action::Inherit))return EditResult::Unavailable;
+    auto original=slots;
+    if(act==Action::Equip){
+        if(!row || !row->suit || !row->allows(part))return EditResult::Unavailable;
+        if(part<0)slots=row->suit->ids;
+        else if(slots[part]>=0 && suitById(part,slots[part])==row->suit)
+            slots[part]=personal?inheritPeer:-1;
+        else slots[part]=row->suit->ids[part];
+    }else {
+        int mode;
+        if(act==Action::Copy)mode=copyLocal;
+        else if(act==Action::Native || act==Action::Follow)mode=-1;
+        else if(act==Action::Inherit || act==Action::RestoreSlot)mode=personal?inheritPeer:-1;
+        else return EditResult::Unavailable;
+        if(part<0)slots.fill(mode);
+        else slots[part]=mode;
+    }
+    return slots==original?EditResult::Unchanged:EditResult::Changed;
+}
+inline EditResult edit(Rules& next,const Target& t,const NpcStatus& state,Action act,int i,const Row* row=nullptr) {
+    if(t.personal())return EditResult::Unavailable;
+    if(t.group())return peerEdit(next.peers,false,act,i,row);
+    if(i < -1 || i>=5 || (act==Action::RestoreSlot && i<0) ||
+       (act==Action::Equip && (!row || !row->allows(i)))) return EditResult::Unavailable;
+    if(t.npc()) {
+        if(act==Action::Follow || (row && row->donor && row->donor->path==t.key)) {
+            restoreNpc(next,t.key);
+        } else {
+            // A change on one actor must never mutate its inherited body rule.
+            auto current=t.effective(next,state);
+            NpcRule outfit=current?*current:NpcRule{};
+            if(act==Action::Equip) {
+                if(!row->donor) return EditResult::Unavailable;
+                auto result=chooseNpc(outfit,*row->donor,i);
+                if(result!=EditResult::Changed) return result;
+            } else if(act==Action::RestoreSlot) {
+                if(outfit.overrides[i].empty()) return EditResult::Unchanged;
+                outfit.overrides[i].clear();
+            } else {
+                if(outfit.overrides==Parts{}) return EditResult::Unchanged;
+                outfit.overrides={};
+            }
+            (npcId(t.key)?next.npcById:next.npc)[t.key]=std::move(outfit);
+        }
+    } else {
+        auto& slots=t.key=="self"?next.self:next.peers;
+        if(act==Action::Follow) slots=follow;
+        else if(act==Action::RestoreSlot) slots[i]=-1;
+        else if(act!=Action::Equip || !row->suit || !chooseHunter(slots,*row->suit,i))
+            return EditResult::Unavailable;
+    }
+    return EditResult::Changed;
+}
+}

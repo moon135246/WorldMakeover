@@ -1,0 +1,32 @@
+#pragma code_page(65001)
+#include <winver.h>
+#include "Version.h"
+
+1 VERSIONINFO
+ FILEVERSION WMP_VERSION_TUPLE
+ PRODUCTVERSION WMP_VERSION_TUPLE
+ FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+ FILEFLAGS 0
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_DLL
+ FILESUBTYPE VFT2_UNKNOWN
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "080404b0"
+    BEGIN
+      VALUE "CompanyName", L"明月别枝(moon)"
+      VALUE "FileDescription", WMP_DISPLAY_NAME
+      VALUE "FileVersion", WMP_VERSION_W
+      VALUE "InternalName", L"WorldMakeover"
+      VALUE "LegalCopyright", L"Copyright (c) 2026 明月别枝(moon)"
+      VALUE "OriginalFilename", L"WorldMakeover.dll"
+      VALUE "ProductName", L"World Makeover"
+      VALUE "ProductVersion", WMP_VERSION_W
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0804, 1200
+  END
+END

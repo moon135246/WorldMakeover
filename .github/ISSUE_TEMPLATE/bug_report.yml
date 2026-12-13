@@ -1,0 +1,46 @@
+name: 外观管理器问题反馈
+description: 报告角色换装、部位显示、差分、物理或界面问题
+title: "[外观管理器] "
+body:
+  - type: markdown
+    attributes:
+      value: 请先隐去截图或日志中的玩家姓名、账号、聊天内容和个人路径。请勿上传存档、游戏资源或未获授权的 MOD 文件。
+  - type: input
+    id: version
+    attributes:
+      label: 游戏与插件版本
+      placeholder: Steam 421810，DX12，外观管理器 1.0.0，Hub 1.0.0
+    validations:
+      required: true
+  - type: dropdown
+    id: target
+    attributes:
+      label: 目标
+      options:
+        - 本地猎人
+        - 全体同场猎人
+        - 指定猎人
+        - NPC
+        - 面板或安装
+        - 其他
+    validations:
+      required: true
+  - type: input
+    id: costume
+    attributes:
+      label: 场景、编号与混搭
+      placeholder: 月辰集会 npc710，女款冰狼整套，腰部换成浴场
+  - type: textarea
+    id: steps
+    attributes:
+      label: 重现步骤
+      description: 请写明从哪个页面打开，依次点击了什么，以及是否安装了差分、物理或其他外观插件。
+    validations:
+      required: true
+  - type: textarea
+    id: results
+    attributes:
+      label: 预期效果与实际现象
+      description: 可以附上已隐去个人信息的界面或局部对照截图。
+    validations:
+      required: true

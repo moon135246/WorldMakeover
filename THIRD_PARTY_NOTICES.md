@@ -1,0 +1,21 @@
+# 外观管理器 · 第三方署名与参考
+
+World Makeover 的原创代码及原创文档采用 MIT 许可。项目作者为明月别枝(moon)。本文件所列组件和相关资料保留各自的权利与许可。
+
+## 随源码或程序提供的组件
+
+| 组件 | 用途 | 许可原文 |
+| --- | --- | --- |
+| [SafetyHook 0.7.0](https://github.com/cursey/safetyhook/tree/19223663fb8a573253ffb2e82da87cc354bf5c16) | x64 函数挂接 | [Boost Software License 1.0](licenses/LICENSE.SafetyHook) |
+| [Zydis 4.1.0](https://github.com/zyantific/zydis/tree/569320ad3c4856da13b9dbf1f0d9e20bda63870e) | SafetyHook 使用的指令解码库 | [MIT](licenses/LICENSE.Zydis) |
+| [Zycore](https://github.com/zyantific/zycore-c/tree/74620eefd233bec20daeb66e78e744ff06e273b7) | 随 Zydis 合并源码提供 | [MIT](licenses/LICENSE.Zycore) |
+| [ArmorVariantManager-World](https://github.com/moon135246/ArmorVariantManager-World) | 中文套装目录来源，角色识别和已保存预设的兼容参考 | [MIT](licenses/WorldDiff-LICENSE.txt) |
+| [World Plugin Hub](https://github.com/moon135246/WorldPluginHub) | 原生插件接口头文件，ABI v1 | [MIT](licenses/WorldPluginHub-LICENSE.txt) |
+
+SafetyHook 和 Zydis 使用各自发行版的合并源码。版本、来源及校验值保存在源码仓库的 `third_party/safetyhook/dependency-lock.json`。本插件不包含 WorldDiff 或 World Plugin Hub 的 DLL。
+
+## 设计与资料
+
+- [Ensicht / Wilds Makeover Project](https://github.com/Ensicht/WildsMakeoverProject) 提供玩家、同场猎人与 NPC 换装的设计参考。
+- 《世界》「幻化仓库」的 Layered.lua 用于早期核对本地猎人和幻化数据。发布包不包含该脚本。
+- 目录中的名称、编号和模型标识仅用于与游戏资源匹配。游戏、商标及各 MOD 的模型、材质和其他素材权利归相应权利人。安装包不含游戏资源、第三方服装或个人预设。

@@ -1,0 +1,52 @@
+# 编译、测试和打包
+
+## 环境
+
+Windows x64，Visual Studio 2022 或 Build Tools 的「使用 C++ 的桌面开发」工作负载及 Windows SDK。发布验证使用 MSVC 19.43.34810。构建脚本通过 vswhere 查找工具链，使用静态运行库。离线测试脚本面向 PowerShell 7。打包需要 Python 3.10 或更新版本，只使用标准库。
+
+已包含构建所需的 SafetyHook、Zydis、Hub ABI 头文件和游戏资源索引。编译不需要游戏目录、差分管理器源码或网络。
+
+## 在仓库根目录编译
+
+```powershell
+.\build.cmd
+```
+
+输出在 `build/WorldMakeover.dll`，并将 DLL、授权文件和日志说明放入 `发布/nativePC/plugins/`。使用 `.\build.cmd --test-only` 时只生成构建产物。脚本不会查找或写入真实游戏目录。
+
+`src/Version.h` 中的三个数字决定平台显示、启动日志、文件属性和包名。更新版本时同步修改 `CHANGELOG.md` 的首条版本和日期。编译使用路径映射和可复现链接选项，尽量减少构建位置对产物的影响。不同编译器和 SDK 可能产生不同文件。
+
+## 离线验证
+
+```powershell
+.\tools\test-offline.ps1
+```
+
+脚本在 `build/tests/WorldMakeover-Offline-<随机编号>` 内独立构建。可用 `-OutputRoot` 指定其他绝对路径。每次使用新目录并保留日志及示例 PNG，不读取游戏或个人预设。窗口测试使用隐藏窗口，不向桌面发送输入。
+
+| 测试 | 验证内容 |
+| --- | --- |
+| test_npc_pose | 原生骨链与换装骨链的动作匹配 |
+| test_npc_runtime | NPC 角色分派和装配路径 |
+| test_outfits | 整套、混搭与配置回读 |
+| test_wardrobe | 目标、部位与独立界面绘制 |
+| test_peer_refresh | 模拟名册、跟随、恢复、快速切换与满员调度 |
+| test_hub | ABI 注册、异常返回、页面布局与点击范围 |
+| test_lifetime | 隐藏窗口、主题切换和销毁后重建 |
+
+## 制作发布文件
+
+在完成一次常规构建后执行以下命令。
+
+```powershell
+python -B .\tools\package.py
+python -B .\tools\package.py --check
+```
+
+第一步更新 `发布/SHA256.txt` 并在 `build/release/` 创建安装 ZIP 和对应的 `SHA256SUMS-v<版本>.txt`。第二步只读检查版本、文件清单、许可原文、ZIP 内容和外部校验文件。可用 `--stage` 和 `--out` 指定输入和输出的绝对目录。
+
+ZIP 的唯一顶层目录为 `nativePC`。打包脚本发现额外配置、模型、日志或其他文件时会停止。源码仓库中的 `发布/SHA256.txt` 对应正式版的安装文件，从源码用不同工具链重建后可能变化。校验下载包请使用该版本 Release 附带的校验文件。
+
+## 资源索引
+
+预生成的 `Catalog.inc`、`ArmorIds.inc`、`NpcNames.inc` 随源码提供。`tools/make_catalog.py` 仅供维护前两张表时使用，需要自行准备相符版本的防具表和套装名称表。常规编译无需重新生成。

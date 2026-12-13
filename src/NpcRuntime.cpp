@@ -1,0 +1,517 @@
+#include "Makeover.h"
+#include "NpcPose.h"
+#include "NpcVariants.h"
+#include "safetyhook.hpp"
+#include <algorithm>
+#include <bitset>
+#include <cstring>
+#include <mutex>
+#include <set>
+#include <shared_mutex>
+
+namespace wm {
+namespace {
+using Address = uintptr_t;
+Address gameBase;
+SafetyHookInline frameHook, drawHook, poseHook;
+SafetyHookMid physicsHook;
+template<class T> T& at(Address object, size_t offset) {
+    return *reinterpret_cast<T*>(object + offset);
+}
+template<class T> T engine(size_t offset) { return reinterpret_cast<T>(gameBase + offset); }
+template<class T> T method(Address object, size_t index) {
+    return at<T>(at<Address>(object,0),index*sizeof(Address));
+}
+bool actorType(Address kind) {
+    return kind==gameBase+0x34a0d70 || kind==gameBase+0x34a08f8;
+}
+bool faceType(Address kind) {
+    // uFacialModel (generic faces) and uPlFace (e.g. Seliana's Handler).
+    // Both can belong to hunters. Only an active NPC owner may hide them.
+    return kind==gameBase+0x3451520 || kind==gameBase+0x34a7868;
+}
+std::string_view pathOf(Address resource) {
+    if(!resource) return {};
+    auto text=reinterpret_cast<const char*>(resource+12);
+    auto length=strnlen_s(text,128);
+    return length<128 ? std::string_view(text,length) : std::string_view{};
+}
+
+// The engine links each reference into the unit's list and clears all three
+// words on destruction. Registered slots must keep their address until cleared.
+struct UnitRef { Address unit{}, previous{}, next{}; };
+void assign(UnitRef& ref, Address value) {
+    Address registry=engine<Address(*)()>(0x2229230)();
+    engine<void(*)(Address,Address,UnitRef*)>(0x2229160)(registry,value,&ref);
+}
+struct PartPhysics {
+    Address owner{},model{};
+    NpcChain chain;
+};
+struct MountedPart {
+    UnitRef ref;
+    PartPhysics physics;
+};
+struct Coverage {
+    bool dummyHelm{},face{},hair{},checkTorso{};
+    bool operator==(const Coverage&) const=default;
+};
+Coverage coverage(const std::array<PieceLook,5>& looks) {
+    Coverage cover;
+    cover.dummyHelm=looks[0].placeholder;
+    bool torso=false;
+    for(const auto& look:looks) {
+        cover.face|=look.face;
+        cover.hair|=look.hair;
+        torso|=look.body;
+    }
+    cover.checkTorso=looks[1].hairOnly && !torso;
+    return cover;
+}
+struct Outfit {
+    Address original{}, data{};
+    unsigned id{};
+    // The logical path owns the CTC, CCL and WDP. Only the render model
+    // may point at private geometry. Keep engine-registered refs stationary.
+    std::vector<std::string> sources,modelPaths;
+    std::array<std::unique_ptr<MountedPart>,5> parts;
+    std::shared_ptr<NpcPose> fit;
+    Coverage cover{};
+    size_t count() const {return sources.size();}
+    bool full() const {return count()==5;}
+    Address unit(size_t i) const {return parts[i]?parts[i]->ref.unit:0;}
+    bool complete() const {
+        for(size_t i=0;i<count();i++)
+            if(!unit(i) || !(at<unsigned char>(unit(i),12)&0xe)) return false;
+        return count()>0;
+    }
+    void remove() {
+        for(auto& p:parts) if(p && p->ref.unit) {
+            engine<void(*)(Address)>(0x2228f10)(p->ref.unit);
+            assign(p->ref,0);
+        }
+    }
+};
+// Stage all changed slots first. On failure the old outfit is still intact,
+// including the original registered references and live physics controllers.
+template<class Create>
+size_t stageParts(Outfit& next,Outfit* before,Create create,unsigned& reused) {
+    for(size_t i=0;i<next.count();i++) {
+        if(before && before->count()==next.count() && before->sources[i]==next.sources[i] &&
+           before->modelPaths[i]==next.modelPaths[i]) continue;
+        next.parts[i]=std::make_unique<MountedPart>();
+        if(!create(i,*next.parts[i])) return i;
+    }
+    for(size_t i=0;i<next.count();i++) if(!next.parts[i]) {
+        next.parts[i]=std::move(before->parts[i]);
+        ++reused;
+    }
+    return next.count();
+}
+struct Identity {
+    Address original{},data{};
+    unsigned id{};
+    bool full{};
+    Address faceHelm{};
+    std::shared_ptr<NpcPose> fit;
+    Coverage cover{};
+    bool replacesFace() const {return full && (faceHelm || cover.face);}
+    bool replacesHair() const {return full && (faceHelm || cover.hair);}
+    bool matches(Address owner) const {
+        return actorType(at<Address>(owner,0)) && original==at<Address>(owner,0x2a0) &&
+               data==at<Address>(owner,0x13c88) && id==at<uint16_t>(owner,0x12608);
+    }
+    bool operator==(const Identity&) const = default;
+};
+std::map<Address,std::unique_ptr<Outfit>> outfits;
+std::map<Address,Identity> hidden;
+std::map<Address,Address> hiddenLenses;
+std::map<Address,PartPhysics> partPhysics;
+std::shared_mutex drawLock;
+constexpr int faceStart=300, faceEnd=512;
+struct FacePose {
+    std::bitset<faceEnd-faceStart> valid;
+    std::array<std::array<float,16>,faceEnd-faceStart> world;
+};
+std::map<Address,FacePose> facePoses;
+std::mutex statusLock;
+std::map<std::string,NpcStatus> liveStatus;
+
+// uNpcCombineArmor normally dispatches controllers only for 150..200.
+// Change only the temporary comparison operand, before the engine rebuilds
+// the joint and steps its own controller in hierarchy order. The joint ID,
+// owner skeleton and hunter update path are never modified.
+void dispatchPhysics(SafetyHookContext& ctx) {
+    int id=static_cast<int>(ctx.rcx);
+    if(id<=200 || id>=512 || !at<Address>(ctx.rbx,8)) return;
+    Address child=ctx.rdi;
+    std::shared_lock lock(drawLock);
+    auto it=partPhysics.find(child);
+    if(it==partPhysics.end()) return;
+    const auto& part=it->second;
+    if(!part.chain.accepts(id) || part.model!=at<Address>(child,0x2a0) ||
+       part.chain.resource!=at<Address>(child,0x748) || part.owner!=at<Address>(child,0x548)) return;
+    auto actor=hidden.find(part.owner);
+    if(actor!=hidden.end() && actor->second.matches(part.owner)) ctx.rcx=150;
+}
+
+// Hide just the mesh submission. The enclosing model draw still reports
+// visibility to the game, which controls the NPC's nameplate and other UI.
+using SubmitMeshes=void(*)(Address,Address,Address,Address,Address);
+bool hideMesh(Address object) {
+    Address kind=at<Address>(object,0);
+    bool child=kind==gameBase+0x349fc20;
+    bool face=faceType(kind);
+    if(kind==gameBase+0x3505e98) {
+        // Eye reflections are separate uModel units. A resource path alone
+        // would hide unrelated NPCs and hunters sharing the same material.
+        std::shared_lock lock(drawLock);
+        auto it=hiddenLenses.find(object);
+        return it!=hiddenLenses.end() && it->second==at<Address>(object,0x2a0);
+    } else if(child || face || actorType(kind)) {
+        Address owner=child ? at<Address>(object,0x548) : face ? at<Address>(object,0x998) : object;
+        std::shared_lock lock(drawLock);
+        auto it=hidden.find(owner);
+        if(it!=hidden.end() && it->second.matches(owner)) {
+            const auto& h=it->second;
+            if(face) return h.replacesFace();
+            if(!child) return true;
+            if(child && h.replacesHair()) {
+                auto path=pathOf(at<Address>(object,0x2a0));
+                return path.starts_with("pl\\hair\\") || path.find("_hair")!=path.npos;
+            }
+        }
+    }
+    return false;
+}
+void draw(Address object, Address context, Address model, Address materials, Address pass) {
+    if(!hideMesh(object)) drawHook.original<SubmitMeshes>()(object,context,model,materials,pass);
+}
+bool facialRig(Address model) {
+    auto map=at<Address>(model,0x4b0);
+    // Eye, brow, mouth and jaw groups in a hunter's facial rig.
+    return map && at<uint8_t>(map,300)!=255 && at<uint8_t>(map,314)!=255 &&
+           at<uint8_t>(map,340)!=255 && at<uint8_t>(map,374)!=255;
+}
+void matchPose(Address object) {
+    Address kind=at<Address>(object,0);
+    bool source=kind==gameBase+0x3451520;
+    if(!source && kind!=gameBase+0x349fc20) return;
+    Address owner=at<Address>(object,source?0x998:0x548);
+    std::unique_lock lock(drawLock);
+    auto it=hidden.find(owner);
+    if(it==hidden.end()) return;
+    if(!it->second.matches(owner)) return;
+    auto& h=it->second;
+    if(h.fit) {
+        auto path=pathOf(at<Address>(object,0x2a0));
+        bool hair=!source && !h.replacesHair() && (path.starts_with("pl\\hair\\") || path.find("_hair")!=path.npos);
+        if(fitNpcPose(*h.fit,object,source,source?h.replacesFace():h.faceHelm==object,hair)) return;
+    }
+    if(!h.faceHelm || (!source && h.faceHelm!=object)) return;
+    const auto joints=at<Address>(object,0x4a8);
+    int count=at<int>(object,0x4a0);
+    if(!joints || count<1 || count>1024) return;
+    auto& pose=facePoses[owner];
+    if(source) pose.valid.reset();
+    for(int i=0;i<count;i++) {
+        auto joint=joints+0xc0*i;
+        int id=at<int>(joint,0xa0);
+        if(id<faceStart || id>=faceEnd) continue;
+        auto index=id-faceStart;
+        auto matrix=reinterpret_cast<void*>(joint+0x20);
+        if(source) {
+            memcpy(pose.world[index].data(),matrix,64);
+            pose.valid.set(index);
+        } else if(pose.valid.test(index)) memcpy(matrix,pose.world[index].data(),64);
+    }
+}
+void finishPose(Address model) {
+    matchPose(model);
+    poseHook.original<void(*)(Address)>()(model);
+}
+struct Resource {
+    Address value;
+    Resource(Address manager, size_t type, const std::string& path, const char* extension=nullptr) : value{} {
+        Address dti=gameBase+type;
+        if(extension) {
+            std::error_code ec;
+            if(!fs::is_regular_file(nativeRoot/(path+extension),ec) &&
+               !engine<bool(*)(const char*,Address)>(0x2108170)(path.c_str(),dti)) return;
+        }
+        value=method<Address(*)(Address,Address,const char*,unsigned)>(manager,11)(manager,dti,path.c_str(),1);
+    }
+    ~Resource() { if(value) engine<void(*)(Address)>(0x22174d0)(value); }
+};
+bool compatible(Address child,Address parent) {
+    auto joints=at<Address>(child,0x4a8), map=at<Address>(parent,0x4b0);
+    int count=at<int>(child,0x4a0);
+    if(!joints || !map || count<=0 || count>1024) return false;
+    for(int i=0;i<count;i++) {
+        int id=at<int>(joints,0xc0*i+0xa0);
+        if(id>=0 && id<150 && at<uint8_t>(map,id)!=0xff) return true;
+    }
+    return false;
+}
+void attachPhysics(Address manager, Address child, const std::string& path) {
+    Resource chain(manager,0x51c6b80,path,".ctc");
+    if(!chain.value) return;
+    Address component=child+0x560;
+    at<unsigned>(child,0x708)|=0x10000000;
+    engine<void(*)(Address,Address,Address)>(0xa8f8e0)(component,child,chain.value);
+    Resource collision(manager,0x51c6b48,path,".ccl");
+    if(collision.value) {
+        engine<void(*)(Address,Address)>(0x2374960)(component,collision.value);
+        engine<void(*)(Address,Address)>(0x2374930)(component,child);
+    }
+    method<void(*)(Address)>(component,5)(component);
+    engine<void(*)(Address)>(0x2373f90)(component);
+}
+bool addPart(Address units,Address resources,Address owner,const std::string& path,const std::string& renderPath,UnitRef& ref) {
+    Resource model(resources,0x51c4330,renderPath,".mod3");
+    if(!model.value) return false;
+    Address child=engine<Address(*)(Address,Address)>(0xa7e980)(units,gameBase+0x502d768);
+    if(!child) return false;
+    if(!engine<bool(*)(Address,int,Address,uint64_t,bool)>(0x2219070)(units,16,child,0x20000,false)) {
+        method<void(*)(Address,unsigned)>(child,0)(child,1);
+        return false;
+    }
+    assign(ref,child);
+    if(ref.unit!=child) {engine<void(*)(Address)>(0x2228f10)(child);return false;}
+    engine<void(*)(Address,int,Address)>(0x1ff5730)(child,0,owner);
+    method<void(*)(Address,Address)>(child,38)(child,model.value);
+    if(at<Address>(child,0x2a0)!=model.value || !compatible(child,owner)) return false;
+    std::memcpy(reinterpret_cast<void*>(child+0x180),reinterpret_cast<void*>(owner+0x180),12);
+    at<float>(child,0x18c)=0;
+    engine<void(*)(Address)>(0x1ff6570)(child);
+    attachPhysics(resources,child,path);
+    at<unsigned>(child,0x2bc)=4;
+    at<unsigned char>(child,0x2c9)&=0x7f;
+    return true;
+}
+struct Retry {Identity who;std::vector<std::string> sources,paths;ULONGLONG next;};
+std::map<Address,Retry> retries;
+void refresh() {
+    auto config=rules.load();
+    if(!config || !npcReady) return;
+    Address units=at<Address>(gameBase,0x51238c8), resources=at<Address>(gameBase,0x5123a00);
+    if(!units || !resources) return;
+    unsigned lines=at<unsigned>(units,0x3e38);
+    if(lines>64) return;
+    std::map<Address,Identity> visibleReplacements;
+    std::map<Address,PartPhysics> activePhysics;
+    std::map<Address,Address> lensOwners,activeLenses;
+    std::map<std::string,NpcStatus> feedback;
+    std::set<Address> present;
+    const auto now=GetTickCount64();
+    for(unsigned line=0;line<lines;line++) {
+        Address u=at<Address>(units,0x80+line*0xf8);
+        for(int step=0;u && step<4096;step++,u=at<Address>(u,0x30)) {
+            auto kind=at<Address>(u,0);
+            if(faceType(kind)) {
+                // Only compare the lens pointer with live units. Never
+                // dereference a saved face attachment across a scene unload.
+                if(Address lens=at<Address>(u,0x9c8)) lensOwners[lens]=at<Address>(u,0x998);
+                continue;
+            }
+            if(kind==gameBase+0x3505e98) {
+                Address res=at<Address>(u,0x2a0);
+                if(pathOf(res).ends_with("_eyelens")) activeLenses.emplace(u,res);
+                continue;
+            }
+            if(!actorType(kind) || !(at<uint8_t>(u,12)&0xe)) continue;
+            unsigned number=at<uint16_t>(u,0x12608);
+            if(number>999 || !number) continue;
+            std::string id="npc"+std::to_string(1000+number).substr(1);
+            Address data=at<Address>(u,0x13c88), model=at<Address>(u,0x2a0);
+            if(pathOf(data)!="npc\\"+id+"\\data\\"+id || !model) continue;
+            std::string body(pathOf(model));
+            const auto* rule=npcRule(*config,id,body);
+            const bool inherited=rule && !config->npcById.contains(id);
+            NpcStatus state;
+            state.body=body;
+            auto& result=state.text;
+            if(!rule || rule->base=="-" || rule->base==body) {
+                result=L"在场 · 跟随游戏";
+                feedback[id]=state;
+                feedback.try_emplace(body,state);
+                continue;
+            }
+            const auto sources=npcSources(*rule);
+            if(sources.size()!=1 && sources.size()!=5) {
+                result=L"外观来源不可用，保留原装";
+                feedback[id]=state;
+                if(inherited) feedback[body]=state;
+                continue;
+            }
+            present.insert(u);
+            auto& current=outfits[u];
+            Identity identity{model,data,number,sources.size()==5,0,{}};
+            std::vector<std::string> desired;
+            std::array<PieceLook,5> looks{};
+            unsigned masked=0;
+            bool pending=false,unmatched=false,readError=false,paused=false;
+            for(size_t i=0;i<sources.size();i++) {
+                const auto& path=sources[i];
+                auto part=npcVariant(path);
+                looks[i]=part.look;
+                desired.push_back(part.model.empty()?path:part.model);
+                if(part.state==VariantState::Matched) state.matched|=1u<<i;
+                state.hidden[i]=part.hidden;
+                masked+=part.hidden;
+                pending|=part.state==VariantState::Loading;
+                unmatched|=part.state==VariantState::Mismatch;
+                readError|=part.state==VariantState::Error;
+                paused|=part.state==VariantState::Paused;
+            }
+            if(current && (current->original!=model || current->data!=data || current->id!=number ||
+               !current->complete())) {
+                current->remove();
+                current.reset();
+            }
+            const bool needLoad=!current || current->sources!=sources || current->modelPaths!=desired;
+            if(!pending && needLoad && at<Address>(u,0x4a8) && at<Address>(u,0x4b0)) {
+                auto fail=retries.find(u);
+                bool first=fail==retries.end() || fail->second.sources!=sources ||
+                           fail->second.who!=identity || fail->second.paths!=desired;
+                if(first || now>=fail->second.next) {
+                    auto next=std::make_unique<Outfit>();
+                    next->id=number;next->data=data;next->original=model;
+                    next->sources=sources;next->modelPaths=desired;
+                    unsigned reused=0;
+                    auto part=stageParts(*next,current.get(),[&](size_t i,MountedPart& slot) {
+                        if(!addPart(units,resources,u,sources[i],desired[i],slot.ref)) return false;
+                        auto child=slot.ref.unit;
+                        slot.physics={u,at<Address>(child,0x2a0),readNpcChain(child)};
+                        return true;
+                    },reused);
+                    if(part==next->count()) {
+                        std::vector<Address> unitsToFit;
+                        for(size_t i=0;i<part;i++) unitsToFit.push_back(next->unit(i));
+                        // The active torso defines proportions, even when it
+                        // comes from another series than the original base.
+                        next->fit=buildNpcPose(u,unitsToFit,next->full()?1:0);
+                        if(current) current->remove();
+                        current=std::move(next);
+                        retries.erase(u);
+                        npcLoads++;
+                        std::string detail;
+                        if(identity.full) for(size_t i=0;i<5;i++) {
+                            if(!rule->overrides[i].empty()) detail+=" "+std::string(partKeys[i])+"="+rule->overrides[i];
+                        }
+                        log("NPC applied "+id+" "+rule->base+detail+" parts="+std::to_string(part)+
+                            " reused="+std::to_string(reused)+(current->fit?" pose=outfit":" pose=native")+
+                            " wdp_parts="+std::to_string(std::bitset<5>(state.matched).count())+
+                            " hidden="+std::to_string(masked));
+                    } else {
+                        next->remove();
+                        if(first) log("NPC could not bind "+id+" part="+std::to_string(part)+" "+sources[part]);
+                        retries[u]={identity,sources,desired,now+5000};
+                    }
+                }
+            } else if(!needLoad) retries.erase(u);
+            if(current) {
+                identity.full=current->full();
+                identity.fit=current->fit;
+                // Retain the old visibility decisions while a new slot is loading
+                // or when it failed. Face and hair can come from different slots.
+                if(!pending && current->modelPaths==desired && current->sources==sources)
+                    current->cover=current->full()?coverage(looks):Coverage{};
+                identity.cover=current->cover;
+                if(identity.full && !identity.cover.dummyHelm && facialRig(current->unit(0)))
+                    identity.faceHelm=current->unit(0);
+                visibleReplacements.emplace(u,identity);
+                for(size_t i=0;i<current->count();i++) {
+                    const auto& physics=current->parts[i]->physics;
+                    if(physics.chain.resource) activePhysics.emplace(current->unit(i),physics);
+                }
+                state.applied=!pending && current->modelPaths==desired && current->sources==sources;
+                if(state.applied) {
+                    result=current->fit?L"已应用 · 外观骨架比例":L"已应用 · 原生骨架绑定";
+                    if(state.matched) result+=L" · 差分 "+std::to_wstring(std::bitset<5>(state.matched).count())+L" 件";
+                    if(unmatched) result+=L" · 预设不匹配";
+                    if(readError) result+=L" · 预设读取失败";
+                    if(paused) result+=L" · 差分已暂停";
+                    if(inherited) result+=L" · 继承模型规则";
+                    if(current->cover.checkTorso)
+                        result=L"身体件主要是头发，若缺少躯干，请检查同系列腕部。";
+                } else if(pending) result=L"正在读取部件差分…";
+                else result=L"部件未就绪，暂时保留上次搭配";
+            } else if(pending) result=L"正在读取部件差分…";
+            else result=retries.contains(u)?L"部件或骨架不可用，保留原装":L"在场 · 等待骨架就绪";
+            feedback[id]=state;
+            if(inherited) feedback[body]=state;
+        }
+    }
+    std::erase_if(activeLenses,[&](const auto& entry) {
+        auto lens=lensOwners.find(entry.first);
+        if(lens==lensOwners.end()) return true;
+        auto it=visibleReplacements.find(lens->second);
+        return it==visibleReplacements.end() || !it->second.replacesFace();
+    });
+    {
+        std::unique_lock lock(drawLock);
+        std::erase_if(facePoses,[&](const auto& entry) {
+            auto before=hidden.find(entry.first),after=visibleReplacements.find(entry.first);
+            return before==hidden.end() || after==visibleReplacements.end() || before->second!=after->second;
+        });
+        hidden.swap(visibleReplacements);
+        hiddenLenses.swap(activeLenses);
+        partPhysics.swap(activePhysics);
+    }
+    std::erase_if(outfits,[&](const auto& entry){
+        if(present.contains(entry.first)) return false;
+        if(entry.second) entry.second->remove();
+        return true;
+    });
+    std::erase_if(retries,[&](const auto& entry){return !present.contains(entry.first);});
+    {std::lock_guard lock(statusLock);liveStatus.swap(feedback);}
+}
+void move(Address main) {
+    static ULONGLONG next{};
+    auto now=GetTickCount64();
+    updateLoadedPeers();
+    if(now>=next) {
+        next=now+150;
+        refresh();
+    }
+    frameHook.original<void(*)(Address)>()(main);
+}
+}
+NpcStatus npcStatus(const std::string& key) {
+    if(!npcReady) return {{},L"当前版本的 NPC 装配入口未就绪"};
+    std::lock_guard lock(statusLock);
+    auto it=liveStatus.find(key);
+    return it==liveStatus.end()?NpcStatus{{},L"目标进场后自动应用"}:it->second;
+}
+std::wstring npcResult(const std::string& key) {return npcStatus(key).text;}
+bool installNpcRuntime(uintptr_t base) {
+    gameBase=base;
+    auto bytes=[](size_t offset,std::initializer_list<uint8_t> expected) {
+        return !memcmp(reinterpret_cast<void*>(gameBase+offset),expected.begin(),expected.size());
+    };
+    if(!bytes(0x222e630,{0x4c,0x89,0x4c,0x24,0x20,0x4c,0x89,0x44,0x24,0x18}) ||
+       !bytes(0x22378d0,{0x48,0x81,0xec,0xf8,0,0,0}) ||
+       !bytes(0x1af2b60,{0x40,0x53,0x48,0x81,0xec,0x80,0,0,0}) ||
+       !bytes(0x1f90211,{0x41,0xb9,0,0,2,0})) return false;
+    auto drawResult=SafetyHookInline::create(reinterpret_cast<void*>(base+0x222e630),reinterpret_cast<void*>(draw),SafetyHookInline::StartDisabled);
+    auto frameResult=SafetyHookInline::create(reinterpret_cast<void*>(base+0x1af2b60),reinterpret_cast<void*>(move),SafetyHookInline::StartDisabled);
+    auto poseResult=SafetyHookInline::create(reinterpret_cast<void*>(base+0x22378d0),reinterpret_cast<void*>(finishPose),SafetyHookInline::StartDisabled);
+    if(!drawResult || !frameResult || !poseResult) return false;
+    drawHook=std::move(*drawResult);frameHook=std::move(*frameResult);
+    poseHook=std::move(*poseResult);
+    if(!drawHook.enable()) return false;
+    if(!poseHook.enable()) { (void)drawHook.disable(); return false; }
+    if(!frameHook.enable()) { (void)poseHook.disable(); (void)drawHook.disable(); return false; }
+    // Optional and version-checked. An incompatible physics patch must not
+    // disable normal equipment, face suppression or built-in CTC updates.
+    if(bytes(0x1ff713a,{0x8b,0x8b,0xa0,0,0,0,0x8d,0x81,0x6a,0xff,0xff,0xff,
+                        0x83,0xf8,0x32,0x77,0x42,0x48,0x8b,0xcb}) &&
+       bytes(0x1ff717c,{0x48,0x8b,0x01,0x4c,0x8b,0xc7,0x48,0x8b,0xd3,0xff,0x50,0x28})) {
+        auto hook=SafetyHookMid::create(reinterpret_cast<void*>(base+0x1ff7140),dispatchPhysics);
+        if(hook) physicsHook=std::move(*hook);
+    }
+    log(physicsHook ? "NPC extended CTC enabled" : "NPC extended CTC unavailable; native range only");
+    return true;
+}
+}

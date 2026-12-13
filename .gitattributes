@@ -1,0 +1,9 @@
+* text=auto eol=lf
+*.cmd text eol=crlf
+*.png binary
+/third_party/** -text
+/licenses/** -text
+/发布/nativePC/** -text
+/LICENSE -text
+/THIRD_PARTY_NOTICES.md -text
+/CHANGELOG.md -text
