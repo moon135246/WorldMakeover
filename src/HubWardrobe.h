@@ -10,9 +10,11 @@ struct HubLayout {
     float scale{1},width{},height{},left{},right{},side{},head{},pad{},step{},gy{},gh{},lo{};
     bool split{},details{},shortPage{},roomy{};
     int count{};
+    float handlerSpace{};
+    HandlerBar bar() const {return {{pad,head+6,left-2*pad,inputH()}};}
     bool list() const {return split || !details;}
     bool detail() const {return split || details;}
-    void resize(int w,int h,unsigned dpi,bool showDetail) {
+    void resize(int w,int h,unsigned dpi,bool showDetail,bool handler=false) {
         float base=std::max(.75f,dpi/96.f);
         float fill=std::min(w/932.f,h/593.f);
         scale=std::max(.01f,std::min({std::max(base,fill),w/391.f,h/312.f}));
@@ -28,7 +30,8 @@ struct HubLayout {
         side=split?std::clamp(width*.394f,260.f,width-374.f):width;
         left=split?width-side-4:width;
         right=split?width-side:0;
-        gy=head+(shortPage?82:roomy?108:96);
+        handlerSpace=handler?inputH()+6:0;
+        gy=head+handlerSpace+(shortPage?82:roomy?108:96);
         lo=height-(roomy?58:shortPage?31:36);
         gh=lo-gy-2;
         count=std::max(2,int(gh/(roomy?48.f:shortPage?37.f:41.f)));
@@ -48,14 +51,14 @@ struct HubLayout {
     Box changePane() const {return {left-pad-91,10,91,head-17};}
     float inputH() const {return shortPage?24.f:roomy?35.f:30.f;}
     Box searchBox(bool npc) const {
-        return {pad,head+7,left-2*pad-(npc?128:0),inputH()};
+        return {pad,head+handlerSpace+7,left-2*pad-(npc?128:0),inputH()};
     }
     Box sexBox(int i) const {
-        return {left-pad-121+62*i,head+7,59,inputH()};
+        return {left-pad-121+62*i,head+handlerSpace+7,59,inputH()};
     }
     Box tab(int n,bool npc) const {
         float w=(left-2*pad+3)/(npc?4.f:3.f);
-        return {pad+n*w,head+12+inputH(),w-3,shortPage?22.f:roomy?30.f:26.f};
+        return {pad+n*w,head+handlerSpace+12+inputH(),w-3,shortPage?22.f:roomy?30.f:26.f};
     }
     Box row(int index) const {return {pad,gy+index*step,left-pad*2-10,step};}
     float nameWidth() const {return std::clamp(row(0).w*.425f,147.f,310.f);}
@@ -124,6 +127,7 @@ struct HubLayout {
                 Wearing worn(v.target,v.state,*cfg);
                 if(!worn.base || worn.base->suit)
                     for(int i=0;i<5;i++)if(slot(i,false).has(x,y))return {Hit::Slot,i};
+                if(v.target.separate())return handlerHit(reset(false,0),worn,x,y);
                 bool pair=worn.mixed();
                 if(reset(pair,0).has(x,y))return {pair?Hit::ResetSet:Hit::Reset};
                 if(pair && reset(true,1).has(x,y))return {Hit::Reset};
@@ -132,6 +136,7 @@ struct HubLayout {
         }
         if(!list() || x<0 || x>=left || y<0 || y>=height)return {};
         bool npc=v.target.npc();
+        if(v.target.handler() && bar().box.has(x,y))return bar().hit(x,y);
         auto filter=searchBox(npc);
         if(filter.has(x,y))return {v.filtering && x>filter.x+filter.w-27?Hit::Clear:Hit::Search};
         if(npc && v.tab!=Tab::Singles)for(int i=0;i<2;i++)if(sexBox(i).has(x,y))return {Hit::Gender,i};
@@ -173,6 +178,7 @@ inline void hubTarget(Brushwork& p,float w,float h,const Target& t,bool focused)
 }
 inline void hubList(Brushwork& p,const HubLayout& l,const View& v,const Wearing& worn,hub::Keys keys) {
     bool npc=v.target.npc(),single=v.tab==Tab::Singles;
+    if(v.target.handler())paintModes(p,v,l.bar(),13.3f);
     auto s=l.searchBox(npc);
     p.fill(s,p.colors.input);p.border(s.inset(.65f),p.colors.divider);
     magnifier(p,s.x+14,s.y+s.h*.48f);
@@ -268,7 +274,7 @@ inline void hubHeading(Brushwork& p,const HubLayout& l,const std::wstring& label
 }
 inline void hubCurrent(Brushwork& p,const HubLayout& l,const View& v,const Wearing& worn) {
     bool npc=v.target.npc(),here=npc && !v.state.body.empty();
-    hubHeading(p,l,L"当前外观",npc?(here?L"在场":L"未在场"):L"本地猎人",here?p.colors.positive:p.colors.secondary);
+    hubHeading(p,l,v.target.separate()?L"衣装设置":L"当前外观",npc?(v.state.preview?L"试衣预览":worn.editingOther?L"未穿戴":here?L"在场":L"未在场"):L"本地猎人",here?p.colors.positive:p.colors.secondary);
     bool single=worn.base && !worn.base->suit;
     float x=l.right+l.pad,w=l.side-2*l.pad;
     if(single){
@@ -293,7 +299,7 @@ inline void hubCurrent(Brushwork& p,const HubLayout& l,const View& v,const Weari
         if(suit){
             std::wstring note=donor?sex(donor)+L"  ":L"";
             note+=wide(suit->model);
-            bool matched=npc && v.state.applied && (v.state.matched&(1u<<i));
+            bool matched=npc && !worn.editingOther && v.state.applied && (v.state.matched&(1u<<i));
             if(matched)note+=L"  差分";
             p.name({label-4,b.y+1,textW+4,b.h*.53f},shortName(*suit),14.8f,p.colors.title);
             p.text({label,b.y+b.h*.51f,textW+(undo?19:0),b.h*.43f},note,12,matched?p.colors.accent:p.colors.secondary);
@@ -325,12 +331,14 @@ inline void hubCurrent(Brushwork& p,const HubLayout& l,const View& v,const Weari
         summary=L"再次点选单件即可卸下";
         status=hunterReady?L"仅改变外观，保留装备属性":L"当前版本的猎人装配入口未就绪";
     }
+    handlerSummary(v,worn,summary,status);
     float after=l.bodyY()+5*l.slotH(false);
     float gap=l.actionY()-after;
     if(!l.split && !v.message.empty()){summary=v.message;accent=p.colors.warning;}
     p.text({x,after,w,gap*.48f},summary,l.shortPage?13.1f:14.f,accent,Center);
     p.text({x,after+gap*.44f,w,gap*.54f},status,12.4f,p.colors.secondary,Center,false,gap>65);
-    if(worn.mixed()){
+    if(v.target.separate())paintHandlerActions(p,v,worn,l.reset(false,0),13.5f);
+    else if(worn.mixed()){
         hubButton(p,l.reset(true,0),L"还原整套",v.cursor.hit==Hit::ResetSet);
         hubButton(p,l.reset(true,1),L"跟随游戏",v.cursor.hit==Hit::Reset);
     }else hubButton(p,l.reset(false,0),L"恢复跟随游戏",v.cursor.hit==Hit::Reset);

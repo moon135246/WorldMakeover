@@ -1,5 +1,6 @@
 #pragma once
 #include "Version.h"
+#include "HandlerCostumes.h"
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -37,6 +38,8 @@ struct Rules {
     Slots self = follow, peers = follow;
     std::map<std::string,NpcRule> npc;
     std::map<std::string,NpcRule> npcById;
+    bool splitHandler{};
+    std::map<std::string,NpcRule> handlerOutfits;
     bool operator==(const Rules&) const = default;
 };
 struct Donor {
@@ -79,6 +82,7 @@ struct NpcStatus {
     unsigned matched{};
     std::array<unsigned,5> hidden{};
     bool applied{};
+    bool preview{};
     bool operator==(const NpcStatus&) const = default;
 };
 NpcStatus npcStatus(const std::string& key);

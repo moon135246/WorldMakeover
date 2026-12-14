@@ -90,4 +90,59 @@ int main() {
     put(owner,0,gameBase+0x34a0d70);
     hidden.clear();hiddenLenses.clear();partPhysics.clear();
     check(route(400)==400&&!hideMesh(f)&&!hideMesh(o),"restore clears routing and original mesh suppression");
+    put(owner,0x12608,uint16_t{710});put(owner,0x4a8,uintptr_t{72});
+    put(owner,0x4b0,uintptr_t{73});put(owner,0x4a0,160u);
+    hidden[o]=Identity{11,12,710,true,p,{}};
+    hidden[o].rig=NativeRig::read(o);
+    put(child,12,8u);put(child,0x548,o);
+    Outfit staff;staff.sources={"test"};staff.rig=hidden[o].rig;
+    staff.parts[0]=std::make_unique<MountedPart>();staff.parts[0]->ref.unit=p;
+    staff.parts[0]->physics.model=23;
+    check(staff.complete(o,NativeRig::read(o))&&hideMesh(o),"stable hub staff and matching attachment");
+    put(owner,0x4a8,uintptr_t{74});
+    check(!staff.complete(o,NativeRig::read(o))&&!hideMesh(o),"new rig under same body invalidates appearance");
+    put(owner,0x4a8,uintptr_t{72});put(owner,0x4b0,uintptr_t{75});
+    check(!staff.complete(o,NativeRig::read(o))&&!hideMesh(o),"new bone map invalidates mount");
+    put(owner,0x4b0,uintptr_t{73});put(child,0x548,o+8);
+    check(!staff.complete(o,NativeRig::read(o)),"reparented item cannot carry over");
+    put(child,0x548,o);put(child,0x2a0,uintptr_t{24});
+    check(!staff.complete(o,NativeRig::read(o)),"recycled attachment cannot carry over");
+    put(child,0x2a0,uintptr_t{23});hidden.clear();
+    // Require a numeric actor body, never a face, crowd model or hunter.
+    check(sceneNumber(R"(npc\npc002\mod\npc002_130\npc002_130)")==2 &&
+          sceneNumber(R"(npc\npc026\mod\npc026)")==26 &&
+          sceneNumber(R"(npc\npc025\mod\npc025_00\npc025_00)")==25,
+          "gallery accepts numbered bodies and preserves variants");
+    check(!sceneNumber(R"(npc\npcbs\npcbs002\npcbs002)") &&
+          !sceneNumber(R"(npc\npc002\mod\npc002_130\npc002_130_face)") &&
+          !sceneNumber(R"(npc\npc002\mod\npc026)") &&
+          !sceneNumber(R"(npc\npc000\mod\npc000)") &&
+          !sceneNumber(R"(pl\f_equip\pl106_0000\body\mod\f_body106_0000)") &&
+          !sceneNumber("npc"),"crowd, accessory, invalid and hunter models excluded");
+    Block scene(0x550),mirror(0x550),closeup(0x1130);
+    auto a=addr(scene),b=addr(mirror),q=addr(closeup);
+    for(auto unit:{&scene,&mirror}) {
+        put(*unit,0,gameBase+0x3495658);put(*unit,0x2a0,uintptr_t{11});
+        put(*unit,0x4a8,uintptr_t{152});
+    }
+    put(closeup,0,gameBase+0x3494da0);put(closeup,0xb70,a);put(closeup,0x1118,l);
+    put(closeup,0x998,q);put(closeup,0x9c8,q);
+    check(faceOwner(q,at<Address>(q,0))==a && faceLens(q,at<Address>(q,0))==l,
+          "scene facial links are different from uPlFace");
+    hidden[a]=Identity{11,152,2,true,p,{}};
+    hidden[a].scene=true;hidden[a].rig=NativeRig::read(a);
+    put(hair,0x548,a);put(child,0x548,a);
+    partPhysics[p]=PartPhysics{a,23,channels};
+    check(hideMesh(a)&&hideMesh(q)&&hideMesh(addr(hair))&&!hideMesh(b)&&!hideMesh(o)&&!hideMesh(f)
+          &&route(400)==150,"scene mesh, face, hair and physics follow only the mounted actor");
+    put(scene,0x4a8,uintptr_t{153});
+    check(!hideMesh(a)&&!hideMesh(q)&&route(400)==400,"skeleton recycling invalidates all old scene decisions");
+    put(scene,0x4a8,uintptr_t{152});put(scene,0x2a0,uintptr_t{13});
+    check(!hideMesh(a)&&!hideMesh(q),"reused actor with different body ignored");
+    put(scene,0x2a0,uintptr_t{11});put(closeup,0xb70,b);
+    check(!hideMesh(q)&&hideMesh(a),"different actor keeps its face");
+    put(closeup,0xb70,a);hidden[a].faceHelm=0;
+    check(hideMesh(a)&&!hideMesh(q)&&!hideMesh(addr(hair)),"outfits without a face keep the native scene face");
+    hidden.clear();partPhysics.clear();
+    check(!hideMesh(a)&&!hideMesh(q)&&!hideMesh(addr(hair))&&route(400)==400,"scene restore clears all routes");
 }

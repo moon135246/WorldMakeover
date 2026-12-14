@@ -75,6 +75,10 @@ const Donor* findDonor(const std::string& key) {
     return it!=donors.end() && it->path==key ? &*it : nullptr;
 }
 const NpcRule* npcRule(const Rules& config,const std::string& id,const std::string& body) {
+    if(id=="npc002" && config.splitHandler && !config.handlerOutfits.empty()) {
+        auto slot=config.handlerOutfits.find(body);
+        if(slot!=config.handlerOutfits.end()) return &slot->second;
+    }
     auto specific=config.npcById.find(id);
     if(specific!=config.npcById.end()) return &specific->second;
     auto shared=config.npc.find(body);
@@ -180,7 +184,7 @@ void load() {
     Rules result;
     std::ifstream f(settingsDir/L"rules.txt");
     std::string line;
-    std::map<std::string,Parts> overrides;
+    std::map<std::string,Parts> overrides,handlerParts;
     while(std::getline(f,line)) {
         std::istringstream in(line); std::string type,src,dst,extra; in>>type;
         if(type=="self") parseSlots(in,result.self);
@@ -191,19 +195,26 @@ void load() {
             if((type=="npc-id" && dst=="-") || (d && (!d->suit || d->complete())))
                 (type=="npc"?result.npc:result.npcById)[src]=NpcRule{dst};
         }
-        if(type=="npc-part") {
+        if(type=="handler-mode" && in>>src && !(in>>extra) && (src=="all" || src=="separate"))
+            result.splitHandler=src=="separate";
+        if(type=="handler-outfit" && in>>src>>dst && !(in>>extra) && handlerIndex(src)>=0 && src!=dst) {
+            auto d=findDonor(dst);
+            if(dst=="-" || (d && (!d->suit || d->complete()))) result.handlerOutfits[src]=NpcRule{dst};
+        }
+        if(type=="npc-part" || type=="handler-part") {
             std::string part;
             if(!(in>>src>>part>>dst) || in>>extra || (!npcId(src) && !npcBody(src))) continue;
+            if(type=="handler-part" && handlerIndex(src)<0) continue;
             auto donor=findDonor(dst);
             if(!donor || !donor->suit) continue;
             for(int i=0;i<5;i++) if(part==partKeys[i] && !donor->pieces[i].empty())
-                overrides[src][i]=dst;
+                (type=="handler-part"?handlerParts:overrides)[src][i]=dst;
         }
         if(type=="npc-name" && in>>src>>dst && !(in>>extra) && result.npc.contains(src))
             rememberNpcOwner(src,dst);
     }
-    for(auto& [src,slots]:overrides) {
-        auto& map=npcId(src)?result.npcById:result.npc;
+    for(auto* group:{&overrides,&handlerParts}) for(auto& [src,slots]:*group) {
+        auto& map=group==&handlerParts?result.handlerOutfits:npcId(src)?result.npcById:result.npc;
         auto it=map.find(src);
         if(it==map.end()) continue;
         auto base=findDonor(it->second.base);
@@ -220,16 +231,20 @@ bool save(Rules value) {
         f<<type; for(auto id:slots) f<<' '<<id; f<<'\n';
     };
     line("self",value.self); line("peers",value.peers);
-    auto outfit=[&](const char* tag,const std::string& key,const NpcRule& dst) {
+    auto outfit=[&](const char* tag,const std::string& key,const NpcRule& dst,const char* partTag="npc-part") {
         f<<tag<<' '<<key<<' '<<dst.base<<'\n';
         for(size_t i=0;i<dst.overrides.size();i++) if(!dst.overrides[i].empty())
-            f<<"npc-part "<<key<<' '<<partKeys[i]<<' '<<dst.overrides[i]<<'\n';
+            f<<partTag<<' '<<key<<' '<<partKeys[i]<<' '<<dst.overrides[i]<<'\n';
     };
     for(const auto& [id,dst]:value.npcById) outfit("npc-id",id,dst);
     for(auto& [src,dst]:value.npc) {
         outfit("npc",src,dst);
         for(const auto& id:npcOwners(src)) f<<"npc-name "<<src<<' '<<id<<'\n';
     }
+    if(value.splitHandler || !value.handlerOutfits.empty())
+        f<<"handler-mode "<<(value.splitHandler?"separate":"all")<<'\n';
+    for(const auto& [body,dst]:value.handlerOutfits)
+        outfit("handler-outfit",body,dst,"handler-part");
     f.close();
     if(!f || !MoveFileExW(next.c_str(),dest.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)) return false;
     auto old=rules.load();

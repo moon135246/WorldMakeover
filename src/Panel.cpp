@@ -6,7 +6,7 @@
 namespace wm {
 namespace {
 using namespace wardrobe;
-constexpr int TargetId=101,FilterId=106,LightId=107,DarkId=108;
+constexpr int TargetId=101,FilterId=106,LightId=107,DarkId=108,CostumeId=109;
 constexpr wchar_t family[]=L"Microsoft YaHei UI";
 HWND game{};
 
@@ -16,7 +16,8 @@ struct Surface {
     PanelService& service;
     const bool embedded;
     Surface(PanelService& owner,bool isChild):service(owner),embedded(isChild){}
-    HWND panel{},combo{},filter{},themes[2]{};
+    HWND panel{},combo{},filter{},themes[2]{},costumes{};
+    int selectedCostume{-1};
     Theme theme{Theme::Light};
     int hotTheme{-1};
     uint64_t notedFailure{};
@@ -57,6 +58,36 @@ struct Surface {
         if(v.message==L"主题未保存，请重选后重试")v.message.clear();
         syncTheme();
     }
+    void placeCostumes(){
+        if(!costumes || (embedded && layout.width<=0))return;
+        bool show=v.target.separate() && (!embedded || layout.list());
+        if(!show){
+            if(GetFocus()==costumes)SetFocus(panel);
+            if(SendMessageW(costumes,CB_GETDROPPEDSTATE,0,0))SendMessageW(costumes,CB_SHOWDROPDOWN,FALSE,0);
+            ShowWindow(costumes,SW_HIDE);
+            return;
+        }
+        auto box=(embedded?layout.bar():popupBar()).choices();
+        SendMessageW(costumes,WM_SETFONT,reinterpret_cast<WPARAM>(normal),TRUE);
+        SendMessageW(costumes,CB_SETITEMHEIGHT,0,std::max(1,px(embedded?28.f:34.f)));
+        SendMessageW(costumes,CB_SETITEMHEIGHT,WPARAM(-1),std::max(1,px(box.h)-6));
+        SendMessageW(costumes,CB_SETDROPPEDWIDTH,px(std::max(276.f,box.w)),0);
+        SendMessageW(costumes,CB_SETCURSEL,v.target.costume,0);
+        MoveWindow(costumes,px(box.x),px(box.y),px(box.w),px(embedded?330.f:425.f),TRUE);
+        ShowWindow(costumes,SW_SHOWNA);
+        InvalidateRect(costumes,nullptr,FALSE);
+    }
+    void syncCostume(){
+        int index=-1;
+        if(v.target.handler() && appearance && appearance->splitHandler) {
+            if(selectedCostume<0)selectedCostume=std::max(0,handlerIndex(v.state.body));
+            index=selectedCostume;
+        }
+        if(index!=v.target.costume){
+            v.target.costume=index;
+            placeCostumes();repaint();
+        }
+    }
     void refreshStatus() {
         if(auto f=service.theme.failed();f && f!=notedFailure){
             notedFailure=f;
@@ -68,6 +99,7 @@ struct Surface {
         if(v.state!=state) {v.state=std::move(state);repaint();}
         auto cfg=rules.load();
         if(cfg!=appearance){appearance=std::move(cfg);repaint();}
+        syncCostume();
         auto answer=service.last.load();
         if(response!=answer){
             response=std::move(answer);
@@ -96,11 +128,13 @@ struct Surface {
     }
     void positionFilter(){
         if(!filter || (embedded && layout.width<=0))return;
+        placeCostumes();
         bool visible=!embedded || layout.list();
         if(!visible && GetFocus()==filter)SetFocus(panel);
         ShowWindow(filter,visible?SW_SHOWNA:SW_HIDE);
         if(!visible)return;
         auto b=embedded?layout.searchBox(v.target.npc()):search(v.target.npc());
+        if(!embedded)b.y+=v.extra();
         float inset=embedded?29.f:36.f;
         float h=embedded?std::min(b.h-3,22.f):25.f;
         MoveWindow(filter,px(b.x+inset),px(b.y+(b.h-h)*.5f+1),px(b.w-inset*2),px(h),TRUE);
@@ -111,7 +145,14 @@ struct Surface {
         bool change=role.key!=v.target.key;
         float old=v.height();
         if(change && GetCapture()==panel)ReleaseCapture();
+        bool resizeBar=role.handler()!=v.target.handler();
+        if(!change)role.costume=v.target.costume;
+        else selectedCostume=-1;
         v.target=std::move(role);
+        if(resizeBar){
+            if(embedded)resize();
+            else v.pageSize=visibleRows-(v.target.handler()?1:0);
+        }
         if(!embedded && old!=v.height() && shown)locate(true);
         refreshStatus();
         if(change){
@@ -163,6 +204,7 @@ struct Surface {
     void deactivate(){
         if(GetCapture()==panel)ReleaseCapture();
         if(combo && IsWindow(combo))SendMessageW(combo,CB_SHOWDROPDOWN,FALSE,0);
+        if(costumes && IsWindow(costumes))SendMessageW(costumes,CB_SHOWDROPDOWN,FALSE,0);
         if(shown)panelShown=false;
         shown=false;pressed={};drag=false;tracking=false;keyboard=false;v.cursor={};
     }
@@ -184,6 +226,10 @@ struct Surface {
     }
     void click(Cursor c) {
         switch(c.hit) {
+        case Hit::HandlerMode:
+            if(v.target.handler() && v.target.separate()!=bool(c.at))
+                apply(c.at?Action::Separate:Action::Unified);
+            break;
         case Hit::Switch:switchPane(!details);break;
         case Hit::Close:hide();break;
         case Hit::Category:v.tab=Tab(c.at);fillRows(true);break;
@@ -213,8 +259,8 @@ struct Surface {
     Box thumb() const {return embedded?layout.knob(v):v.thumb();}
     void hover(float x,float y) {
         if(drag) {
-            float range=(embedded?layout.gh:gridH)-thumb().h;
-            float start=embedded?layout.gy:gridY;
+            float range=(embedded?layout.gh:gridH-v.extra())-thumb().h;
+            float start=embedded?layout.gy:gridY+v.extra();
             if(range>0)scroll(int(std::lround((y-start-dragY)*v.maxFirst()/range))-v.first);
         }else{
             keyboard=false;setCursor(hit(x,y));
@@ -294,7 +340,7 @@ struct Surface {
         RECT area{};
         if(!GetClientRect(panel,&area) || area.right<12 || area.bottom<12)return;
         if(GetCapture()==panel)ReleaseCapture();
-        client=area;layout.resize(client.right,client.bottom,GetDpiForWindow(panel),details);
+        client=area;layout.resize(client.right,client.bottom,GetDpiForWindow(panel),details,v.target.handler());
         scale=layout.scale;rightX=layout.right;
         v.pageSize=layout.count;v.first=std::clamp(v.first,0,v.maxFirst());
         if(v.cursor.hit==Hit::Source && keyboard)
@@ -337,17 +383,26 @@ struct Surface {
         SetForegroundWindow(panel);SetFocus(panel);repaint();
     }
     bool keydown(HWND from,WPARAM key,LPARAM flags){
-        if(!shown || SendMessageW(combo,CB_GETDROPPEDSTATE,0,0))return false;
+        if(!shown || SendMessageW(combo,CB_GETDROPPEDSTATE,0,0) ||
+            SendMessageW(costumes,CB_GETDROPPEDSTATE,0,0))return false;
         bool ctrl=(GetKeyState(VK_CONTROL)&0x8000)!=0;
         if(embedded && (key==VK_ESCAPE || (!ctrl && shortcuts.owns(int(key)) && from!=filter)))return false;
         if(key==VK_ESCAPE){
             if(from==filter)SetFocus(panel);else hide();
             return true;
         }
+        if(ctrl && v.target.handler() && (key=='1'||key=='2')){
+            if(!(flags&(1UL<<30))) click({Hit::HandlerMode,int(key-'1')});
+            return true;
+        }
         if(key==VK_TAB){
             bool reverse=(GetKeyState(VK_SHIFT)&0x8000)!=0;
             bool list=!embedded || layout.list();
             HWND selected=themes[theme==Theme::Classic?1:0];
+            if(list && v.target.separate()){
+                if(from==costumes){SetFocus(reverse?selected:filter);return true;}
+                if((reverse && from==filter) || (!reverse && from==selected)){SetFocus(costumes);return true;}
+            }
             if(reverse)SetFocus(from==combo?panel:from==panel && list?filter:from==panel || from==filter?selected:combo);
             else SetFocus(from==panel?combo:from==combo?selected:from!=filter && list?filter:panel);
             return true;
@@ -378,12 +433,18 @@ struct Surface {
         }
         return false;
     }
+    Target selectedEntry(int i) const {
+        Target t;
+        if(i>=0 && i<handlerCount)t.label=handlerCostumes[i].title;
+        return t;
+    }
     void drawField(HWND w,bool target,HDC dc){
         RECT rc{};GetClientRect(w,&rc);
         buffered(dc,0,rc.right,rc.bottom,[&](auto& p){
             if(target) {
-                if(embedded)hubTarget(p,rc.right/scale,rc.bottom/scale,v.target,GetFocus()==w);
-                else paintTarget(p,rc.right/scale,rc.bottom/scale,v.target,GetFocus()==w);
+                auto entry=w==costumes?selectedEntry(v.target.costume):v.target;
+                if(embedded)hubTarget(p,rc.right/scale,rc.bottom/scale,entry,GetFocus()==w);
+                else paintTarget(p,rc.right/scale,rc.bottom/scale,entry,GetFocus()==w);
             }else{
                 Box b{0,0,rc.right/scale,rc.bottom/scale};
                 p.fill(b.inset(-1),p.colors.input);
@@ -392,7 +453,7 @@ struct Surface {
         });
     }
     LRESULT fieldEvent(HWND w,UINT m,WPARAM wp,LPARAM lp,UINT_PTR id){
-        bool target=id==TargetId;
+        bool target=id==TargetId || id==CostumeId;
         bool button=id==LightId || id==DarkId;
         if(button){
             int i=id==LightId?0:1;
@@ -448,15 +509,28 @@ struct Surface {
         catch(...){self->fail();return 0;}
     }
     void drawItem(const DRAWITEMSTRUCT& item) {
-        if(item.CtlID!=TargetId || item.itemID>=roles.size()) return;
+        bool dress=item.CtlID==CostumeId;
+        if(dress?item.itemID>=handlerCount:item.CtlID!=TargetId || item.itemID>=roles.size())return;
         RECT r=item.rcItem;
-        auto& entry=roles[item.itemID];
+        auto entry=dress?selectedEntry(int(item.itemID)):roles[item.itemID];
         bool selected=(item.itemState&ODS_SELECTED)!=0,edit=(item.itemState&ODS_COMBOBOXEDIT)!=0;
         art::Graphics g(item.hDC);Brushwork p(g,theme);
         g.TranslateTransform(float(r.left),float(r.top));g.ScaleTransform(scale,scale);
         float w=(r.right-r.left)/scale,h=(r.bottom-r.top)/scale;
-        if(edit && embedded) {hubTarget(p,w,h,entry,GetFocus()==combo);return;}
-        if(edit) {paintTarget(p,w,h,entry,GetFocus()==combo);return;}
+        if(dress && !edit){
+            auto cfg=rules.load();
+            auto path=handlerCostumes[item.itemID].body;
+            bool own=cfg && cfg->handlerOutfits.contains(path),current=v.state.body==path;
+            auto ink=selected?p.tone(p.colors.positive,white):p.colors.text;
+            p.fill({0,0,w,h},selected?p.tone(0xff324e37,blue):p.colors.input);
+            p.text({10,0,w-92,h},entry.label,embedded?13.6f:16.f,ink);
+            std::wstring note=current?L"当前  ":L"";
+            if(own)note+=cfg->handlerOutfits.at(path).base=="-"?L"原装":L"单设";
+            p.text({w-85,0,75,h},note,embedded?12.2f:14.f,selected?ink:p.colors.accent,Right);
+            return;
+        }
+        if(edit && embedded) {hubTarget(p,w,h,entry,GetFocus()==item.hwndItem);return;}
+        if(edit) {paintTarget(p,w,h,entry,GetFocus()==item.hwndItem);return;}
         p.fill({0,0,w,h},selected?p.tone(0xff324e37,blue):p.colors.input);
         p.text({12,0,w-72,h},entry.label,embedded?14.2f:16.5f,selected?p.tone(p.colors.positive,white):p.colors.text);
         if(entry.live) p.text({w-62,0,47,h},L"在场",embedded?12.6f:14.f,selected && p.light?white:p.colors.accent,Right);
@@ -472,6 +546,11 @@ struct Surface {
             return w;
         };
         combo=child(TargetId,L"COMBOBOX",CBS_DROPDOWNLIST|CBS_OWNERDRAWFIXED|CBS_HASSTRINGS|WS_VSCROLL);
+        costumes=child(CostumeId,L"COMBOBOX",CBS_DROPDOWNLIST|CBS_OWNERDRAWFIXED|CBS_HASSTRINGS|WS_VSCROLL);
+        if(!costumes)return false;
+        ShowWindow(costumes,SW_HIDE);
+        for(const auto& outfit:handlerCostumes)
+            if(SendMessageW(costumes,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(outfit.title))<0)return false;
         filter=child(FilterId,L"EDIT",ES_AUTOHSCROLL);
         for(int i=0;i<2;i++){
             themes[i]=child(i?DarkId:LightId,L"BUTTON",BS_RADIOBUTTON|BS_PUSHLIKE|BS_NOTIFY);
@@ -489,7 +568,8 @@ struct Surface {
         loading=false;response=service.last.load();shortcuts=service.hub.current.load();
         // A fresh child starts at 1x1. Do not trim a remembered last page to
         // the standalone nine-row limit before the Hub delivers its first size.
-        if(embedded)v.pageSize=1;
+        selectedCostume=v.target.separate()?v.target.costume:-1;
+        v.pageSize=embedded?1:visibleRows-(v.target.handler()?1:0);
         refreshList(true);
         resize();
         if(!SetTimer(panel,1,embedded?85:140,nullptr))return false;
@@ -518,7 +598,7 @@ struct Surface {
         loaded=false;
         if(normal){DeleteObject(normal);normal=nullptr;}
         if(fieldBrush){DeleteObject(fieldBrush);fieldBrush=nullptr;}
-        combo=nullptr;filter=nullptr;panel=nullptr;
+        combo=nullptr;costumes=nullptr;selectedCostume=-1;filter=nullptr;panel=nullptr;
         themes[0]=themes[1]=nullptr;hotTheme=-1;notedFailure=0;
         response.reset();data.reset();lastSeen.reset();appearance.reset();
         roles.clear();v={};layout={};wheel=0;scale=1;client={};
@@ -537,7 +617,8 @@ struct Surface {
             if(!shown)return;
             if(!locate(false)){hide();return;}
         }
-        if(!SendMessageW(combo,CB_GETDROPPEDSTATE,0,0) && GetCapture()!=panel)refreshList();
+        if(!SendMessageW(combo,CB_GETDROPPEDSTATE,0,0) &&
+           !SendMessageW(costumes,CB_GETDROPPEDSTATE,0,0) && GetCapture()!=panel)refreshList();
         refreshStatus();
         if(!v.message.empty() && GetTickCount64()>=messageUntil){v.message.clear();repaint();}
     }
@@ -568,6 +649,15 @@ struct Surface {
             if(loading || !loaded) return 0;
             if((id==LightId || id==DarkId) && event==BN_CLICKED && HWND(lp)==themes[id-LightId])
                 changeTheme(id-LightId);
+            if(id==CostumeId && event==CBN_SELCHANGE && v.target.separate()){
+                auto index=int(SendMessageW(costumes,CB_GETCURSEL,0,0));
+                if(index>=0 && index<handlerCount){
+                    selectedCostume=index;v.target.costume=index;
+                    v.cursor={};v.message.clear();keyboard=false;
+                    InvalidateRect(costumes,nullptr,FALSE);repaint();
+                }
+            }
+            if(id==CostumeId && event==CBN_CLOSEUP){SetFocus(panel);InvalidateRect(costumes,nullptr,FALSE);}
             if(id==TargetId && event==CBN_SELCHANGE) selectTarget(int(SendMessageW(combo,CB_GETCURSEL,0,0)));
             if(id==TargetId && event==CBN_CLOSEUP) {SetFocus(panel);InvalidateRect(combo,nullptr,FALSE);}
             if(id==FilterId && event==EN_CHANGE) {

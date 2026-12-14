@@ -17,7 +17,7 @@ set "BASE=Settings.obj NpcLabels.obj NpcVariants.obj Zydis.obj safetyhook.obj"
 set "NPC=Game.obj HunterVariants.obj NpcPose.obj %BASE%"
 set "UI=NpcRuntime.obj %NPC%"
 set "LIBS=/link user32.lib gdi32.lib dwmapi.lib gdiplus.lib comctl32.lib"
-for %%F in (test_npc_pose test_npc_runtime test_outfits test_wardrobe test_peer_refresh test_hub test_lifetime) do (
+for %%F in (test_npc_pose test_npc_runtime test_outfits test_wardrobe test_peer_refresh test_hub test_lifetime test_handler) do (
   call :check %%F
   if errorlevel 1 exit /b 1
 )

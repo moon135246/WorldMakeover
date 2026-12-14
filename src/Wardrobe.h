@@ -27,6 +27,10 @@ struct Target {
     bool live{};
     int seat{-1};
     uint64_t generation{};
+    int costume{-1}; // UI selection only. Saved rules always use the exact native body path.
+    bool handler() const {return key=="npc002";}
+    bool separate() const {return handler() && costume>=0 && costume<handlerCount;}
+    const char* bodyKey() const {return separate()?handlerCostumes[costume].body:"";}
     bool operator==(const Target&) const=default;
     bool personal() const {return isPersonal(key);}
     bool group() const {return key=="peers";}
@@ -40,6 +44,7 @@ struct Target {
         return &h;
     }
     const NpcRule* effective(const Rules& config,const NpcStatus& state) const {
+        if(separate())return npcRule(config,key,bodyKey());
         return npcId(key)?npcRule(config,key,state.body):npcRule(config,"",key);
     }
 };
@@ -72,6 +77,13 @@ inline std::wstring shortId(int part,int id) {
     if(auto a=armorId(part,id))return wide(a->model);
     return L"#"+std::to_wstring(id);
 }
+// The same numbered staff can use different shared bodies at each festival.
+// List the people once, even before visiting either hub. Felynes are not
+// human outfits and must not be added to the roster by their seasonal files.
+inline constexpr const char* gatheringStaff[]={
+    "npc301","npc302","npc303","npc304",
+    "npc708","npc709","npc710","npc711","npc713","npc714"
+};
 inline std::vector<Target> targets(const Rules& config) {
     std::vector<Target> result{{"self",L"本地猎人"},{"peers",L"全体同场猎人 · 仅本机显示"}};
     if(auto live=hunterViews.load()){
@@ -85,9 +97,13 @@ inline std::vector<Target> targets(const Rules& config) {
     const auto hunters=result.size();
     std::set<std::string> listed;
     auto add=[&](const std::string& key) {
+        // Group the Handler's wardrobe under a single permanent entry.
+        if(key.starts_with("npc\\npc002\\mod\\"))return;
         if(listed.insert(key).second) result.push_back({key,npcLabel(key)+(npcId(key)?L"":L" · 模型规则"),
                                                         !npcStatus(key).body.empty()});
     };
+    add("npc002");
+    for(const auto* id:gatheringStaff) add(id);
     for(const auto& path:npcBodies) {
         if(path.starts_with("npc\\npcbs\\")) {
             auto owners=npcOwners(path);
@@ -163,7 +179,7 @@ struct Wearing {
     const Donor* base{};
     std::array<const Donor*,5> sources{};
     std::array<const Suit*,5> series{};
-    bool inherited{};
+    bool inherited{},custom{},editingOther{};
     bool mixed(int i) const {return sources[i] && sources[i]!=base;}
     bool mixed() const {
         return std::any_of(sources.begin(),sources.end(),[&](auto d){return d && d!=base;});
@@ -179,10 +195,12 @@ struct Wearing {
     }
     Wearing(const Target& t,const NpcStatus& state,const Rules& config) {
         if(t.npc()) {
+            custom=t.separate() && config.handlerOutfits.contains(t.bodyKey());
+            editingOther=t.separate() && t.bodyKey()!=state.body;
             auto rule=t.effective(config,state);
             if(!rule || rule->base=="-") return;
             base=findDonor(rule->base);
-            inherited=npcId(t.key) && !config.npcById.contains(t.key);
+            inherited=!custom && npcId(t.key) && !config.npcById.contains(t.key);
             if(!base || !base->suit) return;
             for(int i=0;i<5;i++) {
                 sources[i]=findDonor(rule->source(i));
@@ -199,7 +217,7 @@ struct Wearing {
         }
     }
 };
-enum class Action { Equip, RestoreSlot, RestoreSet, Follow, Native, Copy, Inherit };
+enum class Action { Equip, RestoreSlot, RestoreSet, Follow, Native, Copy, Inherit, Unified, Separate };
 inline EditResult peerEdit(Slots& slots,bool personal,Action act,int part,const Row* row=nullptr){
     if(part < -1 || part>=5 || (!personal && act==Action::Inherit))return EditResult::Unavailable;
     auto original=slots;
@@ -221,13 +239,27 @@ inline EditResult peerEdit(Slots& slots,bool personal,Action act,int part,const 
     return slots==original?EditResult::Unchanged:EditResult::Changed;
 }
 inline EditResult edit(Rules& next,const Target& t,const NpcStatus& state,Action act,int i,const Row* row=nullptr) {
+    if(act==Action::Unified || act==Action::Separate) {
+        if(!t.handler())return EditResult::Unavailable;
+        bool split=act==Action::Separate;
+        if(next.splitHandler==split)return EditResult::Unchanged;
+        next.splitHandler=split;
+        return EditResult::Changed;
+    }
+    // Reject edits queued against a previous mode instead of silently redirecting them.
+    if(t.handler() && (next.splitHandler!=t.separate() || t.costume < -1 || t.costume>=handlerCount))
+        return EditResult::Unavailable;
     if(t.personal())return EditResult::Unavailable;
     if(t.group())return peerEdit(next.peers,false,act,i,row);
     if(i < -1 || i>=5 || (act==Action::RestoreSlot && i<0) ||
        (act==Action::Equip && (!row || !row->allows(i)))) return EditResult::Unavailable;
     if(t.npc()) {
-        if(act==Action::Follow || (row && row->donor && row->donor->path==t.key)) {
-            restoreNpc(next,t.key);
+        if(act==Action::Inherit && t.separate())
+            return next.handlerOutfits.erase(t.bodyKey())?EditResult::Changed:EditResult::Unchanged;
+        if(act==Action::Follow || (row && row->donor &&
+              row->donor->path==(t.separate()?t.bodyKey():t.key))) {
+            if(t.separate())next.handlerOutfits[t.bodyKey()]=NpcRule{"-"};
+            else restoreNpc(next,t.key);
         } else {
             // A change on one actor must never mutate its inherited body rule.
             auto current=t.effective(next,state);
@@ -235,7 +267,9 @@ inline EditResult edit(Rules& next,const Target& t,const NpcStatus& state,Action
             if(act==Action::Equip) {
                 if(!row->donor) return EditResult::Unavailable;
                 auto result=chooseNpc(outfit,*row->donor,i);
-                if(result!=EditResult::Changed) return result;
+                // An explicit same-set selection pins an inherited outfit.
+                bool pin=t.separate() && i<0 && !next.handlerOutfits.contains(t.bodyKey());
+                if(result!=EditResult::Changed && !(pin && result==EditResult::Unchanged)) return result;
             } else if(act==Action::RestoreSlot) {
                 if(outfit.overrides[i].empty()) return EditResult::Unchanged;
                 outfit.overrides[i].clear();
@@ -243,7 +277,8 @@ inline EditResult edit(Rules& next,const Target& t,const NpcStatus& state,Action
                 if(outfit.overrides==Parts{}) return EditResult::Unchanged;
                 outfit.overrides={};
             }
-            (npcId(t.key)?next.npcById:next.npc)[t.key]=std::move(outfit);
+            if(t.separate())next.handlerOutfits[t.bodyKey()]=std::move(outfit);
+            else (npcId(t.key)?next.npcById:next.npc)[t.key]=std::move(outfit);
         }
     } else {
         auto& slots=t.key=="self"?next.self:next.peers;
