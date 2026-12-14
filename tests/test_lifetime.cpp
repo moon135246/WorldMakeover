@@ -53,6 +53,29 @@ void checkPreference(){
     fs::remove(path);
     pass("default light, no writes on open, BOM and invalid input, 201 rapid selections, worker, lock, retry and clean restart");
 }
+// DestroyWindow removes our controls synchronously. A process-wide USER
+// count sampled immediately afterward can still fluctuate in either direction.
+// Measure both endpoints at rest. A persistent extra handle still fails.
+std::pair<DWORD,DWORD> settledGuiCounts(){
+    auto sample=[](){
+        HANDLE process=GetCurrentProcess();
+        return std::pair{GetGuiResources(process,GR_USEROBJECTS),GetGuiResources(process,GR_GDIOBJECTS)};
+    };
+    auto last=sample();
+    unsigned same=0;
+    for(int i=0;i<50;i++){
+        Sleep(10);
+        auto next=sample();
+        require(next.first && next.second,"GUI resource query failed");
+        if(next==last){
+            if(++same==5)return next;
+        }else{
+            same=0;
+            last=next;
+        }
+    }
+    throw std::runtime_error("GUI resource counts did not settle");
+}
 void checkLifecycle(){
     HWND parent=CreateWindowExW(0,L"STATIC",L"WMP hidden test",WS_POPUP,0,0,1,1,nullptr,nullptr,module,nullptr);
     require(parent && !IsWindowVisible(parent),"hidden parent");
@@ -107,14 +130,14 @@ void checkLifecycle(){
         }
     };
     for(int i=0;i<8;i++)remount(i);
-    DWORD gu=GetGuiResources(GetCurrentProcess(),GR_USEROBJECTS),gg=GetGuiResources(GetCurrentProcess(),GR_GDIOBJECTS);
+    const auto [gu,gg]=settledGuiCounts();
     std::vector<double> ms;
     for(int i=8;i<136;i++){
         auto t=std::chrono::steady_clock::now();
         remount(i);
         ms.push_back(std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-t).count());
     }
-    auto gu2=GetGuiResources(GetCurrentProcess(),GR_USEROBJECTS),gg2=GetGuiResources(GetCurrentProcess(),GR_GDIOBJECTS);
+    const auto [gu2,gg2]=settledGuiCounts();
     std::sort(ms.begin(),ms.end());
     printf("hidden lifecycle n=128 USER=%lu->%lu GDI=%lu->%lu p50=%.3fms p95=%.3fms (excludes paint, game and host)\n",
         gu,gu2,gg,gg2,ms[63],ms[121]);

@@ -2,7 +2,7 @@
 
 **World Makeover** 可以给本地猎人、同场猎人和 NPC 更换整套外观，也可以分别搭配头、身、腕、腰、脚。比如让月辰酒场接待员穿【冰狼】，只把腰换成【浴场】，旁边的斗技场接待员仍穿原装。
 
-**[下载 1.0.0 安装包](https://github.com/moon135246/WorldMakeover/releases/download/v1.0.0/WorldMakeover-v1.0.0.zip)** · [最新版与校验文件](https://github.com/moon135246/WorldMakeover/releases/latest) · [完整使用说明](发布/使用说明.md) · [更新日志](CHANGELOG.md)
+**[下载 1.0.3 安装包](https://github.com/moon135246/WorldMakeover/releases/download/v1.0.3/WorldMakeover-v1.0.3.zip)** · [发布说明](https://github.com/moon135246/WorldMakeover/releases/tag/v1.0.3) · [SHA-256](https://github.com/moon135246/WorldMakeover/releases/download/v1.0.3/SHA256SUMS-v1.0.3.txt) · [完整使用说明](发布/使用说明.md) · [更新日志](CHANGELOG.md)
 
 仅改变你在本机看到的外观。装备属性、幻化库存和其他玩家的画面保持原样，队友无需安装。支持 Windows x64，开发与验证环境为 Steam《怪物猎人：世界／冰原》15.23.00（421810）、Stracker's Loader、DX12。
 
@@ -15,7 +15,7 @@
 ### 1. 安装和打开
 
 1. 安装适用于当前游戏版本的 Stracker's Loader。
-2. 退出游戏，在 [Releases](https://github.com/moon135246/WorldMakeover/releases/latest) 下载 `WorldMakeover-v1.0.0.zip`。GitHub 自动提供的 `Source code` 只用于编译。
+2. 退出游戏，在 [Releases](https://github.com/moon135246/WorldMakeover/releases/latest) 下载 `WorldMakeover-v1.0.3.zip`。GitHub 自动提供的 `Source code` 只用于编译。
 3. 解压，把里面的 `nativePC` 合并到 `MonsterHunterWorld.exe` 所在目录。确认插件位于 `nativePC/plugins/WorldMakeover.dll`，然后从 Steam 启动游戏。
 
 | 使用环境 | 默认打开方式 |
@@ -33,13 +33,28 @@
 - 用键盘时，↑↓ 选择系列，←→ 切换整套和部位，按 **F**、**Enter** 或 **空格** 应用。
 - 恢复本地猎人的某个部位，点右侧对应行。恢复全部，点「恢复跟随游戏」。
 
-### 3. 只改酒场接待员
+### 3. 只改酒场接待员，活动换季也保留搭配
 
 在「目标」中选择「NPC 酒场的接待员 npc710」，选女装，点【冰狼】系列名，再点【浴场】一行的腰部图标。头、身、腕、脚仍使用【冰狼】。点右侧腰部可撤销这一件，「还原整套」保留基础套装，「跟随游戏」恢复 NPC 原装。
 
 酒场斗技场接待员 `npc709` 和月辰中央接待员 `npc002` 有各自的编号。只想改一位时，选择带编号的目标。标有「模型规则」的选择可能影响共用身体模型的多个角色。
 
-### 4. 同场猎人和跟随本机
+星辰集会的 4 人和月辰集会的 6 人都可以提前设置。每人只需设一次，常服和五种活动衣装都会沿用。查看[两地工作人员编号表](发布/使用说明.md#星辰月辰集会的工作人员)。
+
+### 4. 给主线接待员按衣装换装
+
+选「NPC 接待员 npc002」，在「统一换装」中给她选一套常用搭配。想单独改变「可爱的小恶魔」时，切到「分衣装」，选中这套原生衣装，再给它换上【冰狼】和【浴场】腰。其他衣装仍沿用统一搭配。切回「统一换装」会保留分衣装设置。
+
+<details>
+<summary>查看「分衣装」界面示例</summary>
+
+![分衣装模式下，可爱的小恶魔使用冰狼四件与浴场腰，右侧可沿用统一搭配或跟随游戏](docs/images/handler-costume.png)
+
+</details>
+
+管家试衣页仍展示原生衣装。在画廊《命运的遭遇》里，船窗前的接待员是 `npc002`，开场端酒的是 `npc026`。可以提前设置，也可以在播放中换装。仅支持能确认角色编号的实时过场。[查看画廊用法](发布/使用说明.md#在画廊换装)。
+
+### 5. 同场猎人和跟随本机
 
 「全体同场猎人」对同场出现的其他猎人生效，不包含自己。想只给一位猎人换装，按区域、槽位和原装信息选中这个人。集会区域中的同场猎人也可能在其他队伍中。
 
@@ -59,7 +74,7 @@
 
 </details>
 
-### 5. 常见问题
+### 6. 常见问题
 
 **需要差分管理器吗？** 普通换装可独立使用。已有 [世界版差分管理器](https://github.com/moon135246/ArmorVariantManager-World) 的预设时，保存后即可按实际部件读取。无需在差分管理器里另建 NPC 编辑目标。
 
@@ -77,7 +92,7 @@
 
 ## 更新日志
 
-**1.0.0** 为首个公开发行版，包含整套与单件换装、按 NPC 编号指定、同场猎人独立规则、跟随本机、差分预设兼容及双主题界面。详见 [CHANGELOG](CHANGELOG.md)。
+**1.0.3** 包含自 1.0.0 以来的全部更新，支持实时过场换装、接待员的 17 套原生衣装和两地集会的活动衣装。可直接从 1.0.0 升级。详见[更新日志](CHANGELOG.md)。
 
 ## 致谢
 
