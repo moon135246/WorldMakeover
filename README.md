@@ -2,7 +2,7 @@
 
 **World Makeover** 可以给本地猎人、同场猎人和 NPC 更换整套外观，也可以分别搭配头、身、腕、腰、脚。比如让月辰酒场接待员穿【冰狼】，只把腰换成【浴场】，旁边的斗技场接待员仍穿原装。
 
-**[下载 1.0.3 安装包](https://github.com/moon135246/WorldMakeover/releases/download/v1.0.3/WorldMakeover-v1.0.3.zip)** · [发布说明](https://github.com/moon135246/WorldMakeover/releases/tag/v1.0.3) · [SHA-256](https://github.com/moon135246/WorldMakeover/releases/download/v1.0.3/SHA256SUMS-v1.0.3.txt) · [完整使用说明](发布/使用说明.md) · [更新日志](CHANGELOG.md)
+**[下载 1.0.4 安装包](https://github.com/moon135246/WorldMakeover/releases/download/v1.0.4/WorldMakeover-v1.0.4.zip)** · [发布说明](https://github.com/moon135246/WorldMakeover/releases/tag/v1.0.4) · [SHA-256](https://github.com/moon135246/WorldMakeover/releases/download/v1.0.4/SHA256SUMS-v1.0.4.txt) · [完整使用说明](发布/使用说明.md) · [更新日志](CHANGELOG.md)
 
 仅改变你在本机看到的外观。装备属性、幻化库存和其他玩家的画面保持原样，队友无需安装。支持 Windows x64，开发与验证环境为 Steam《怪物猎人：世界／冰原》15.23.00（421810）、Stracker's Loader、DX12。
 
@@ -15,7 +15,7 @@
 ### 1. 安装和打开
 
 1. 安装适用于当前游戏版本的 Stracker's Loader。
-2. 退出游戏，在 [Releases](https://github.com/moon135246/WorldMakeover/releases/latest) 下载 `WorldMakeover-v1.0.3.zip`。GitHub 自动提供的 `Source code` 只用于编译。
+2. 退出游戏，在 [Releases](https://github.com/moon135246/WorldMakeover/releases/latest) 下载 `WorldMakeover-v1.0.4.zip`。GitHub 自动提供的 `Source code` 只用于编译。
 3. 解压，把里面的 `nativePC` 合并到 `MonsterHunterWorld.exe` 所在目录。确认插件位于 `nativePC/plugins/WorldMakeover.dll`，然后从 Steam 启动游戏。
 
 | 使用环境 | 默认打开方式 |
@@ -76,7 +76,9 @@
 
 ### 6. 常见问题
 
-**需要差分管理器吗？** 普通换装可独立使用。已有 [世界版差分管理器](https://github.com/moon135246/ArmorVariantManager-World) 的预设时，保存后即可按实际部件读取。无需在差分管理器里另建 NPC 编辑目标。
+**需要差分管理器吗？** 普通换装可独立使用。已有 [世界版差分管理器](https://github.com/moon135246/ArmorVariantManager-World) 的预设时，NPC 会按实际穿着的部件读取，混搭也可用。无需在差分管理器里另建 NPC 编辑目标。
+
+**临时切换预设，重启后会怎样？** 每组优先恢复启动默认，未设置默认的组沿用上次工作状态。游戏中切换时，如果能确认本机猎人穿着同款部件，NPC 会同步 WorldDiff 1.4.9 的最终显隐。其他情况会在预设保存后更新。
 
 **为什么出现「待还原」或「加载中」？** 切换场景或角色刚出现时，原生装备信息可能还在加载。插件会在数据就绪后继续处理。远处的网格也可能暂时没有显隐结果。详见[状态提示](发布/使用说明.md#差分物理与状态)。
 
@@ -92,7 +94,7 @@
 
 ## 更新日志
 
-**1.0.3** 包含自 1.0.0 以来的全部更新，支持实时过场换装、接待员的 17 套原生衣装和两地集会的活动衣装。可直接从 1.0.0 升级。详见[更新日志](CHANGELOG.md)。
+**1.0.4** 修复了重启后 NPC 仍沿用上次临时预设的问题。游戏中切换差分时，同装 NPC 会自动刷新有变化的部件。可以直接从 1.0.3 或更早版本升级。详见[更新日志](CHANGELOG.md)。
 
 ## 致谢
 
