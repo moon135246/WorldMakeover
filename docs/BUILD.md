@@ -28,6 +28,7 @@ Windows x64，Visual Studio 2022 或 Build Tools 的「使用 C++ 的桌面开�
 | --- | --- |
 | test_npc_pose | 原生骨链与换装骨链的动作匹配 |
 | test_npc_runtime | NPC 角色分派和装配路径 |
+| test_npc_sync | 合成模型与差分预设，检查启动默认、同装实时显隐、写入重试和重启恢复 |
 | test_handler | 接待员 17 套衣装、两种模式切换、集会人员规则和界面布局 |
 | test_outfits | 整套、混搭与配置回读 |
 | test_wardrobe | 目标、部位与独立界面绘制 |

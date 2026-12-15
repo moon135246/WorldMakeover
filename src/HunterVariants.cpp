@@ -1,5 +1,6 @@
 #include "HunterVariants.h"
 #include "NpcVariants.h"
+#include "NpcLive.h"
 #include "safetyhook.hpp"
 #include <fstream>
 #include <thread>
@@ -243,7 +244,7 @@ ProfilePtr snapshotProfile(const Candidate& c,const Asset& a,const std::string& 
     if(!copyMemory(a.names,names.data(),names.size()) || !copyMemory(a.rows,mesh.data(),mesh.size()))return {};
     Asset after;
     if(!identify(c,after) || a!=after)return {};
-    return std::make_shared<const HunterProfile>(resolveProfile(a.path,text,names,mesh));
+    return std::make_shared<const HunterProfile>(resolveProfile(a.path,text,names,mesh,startupProfile(a.path.substr(11,10))));
 }
 struct File {
     fs::file_time_type modified{};
@@ -419,6 +420,31 @@ Request gather(Addr base,const std::array<Observation,16>& observed,RosterView& 
 }
 }
 void updateVariants(Addr base,const std::array<Observation,16>& observed,RosterView& views) {
+    // Also observe a fully native local outfit. It may have no hunter
+    // rule at all while providing live visibility to an NPC.
+    const auto now=GetTickCount64();
+    if(now<npcLive::wanted.load(std::memory_order_relaxed)){
+        npcLive::Local local{};
+        local.tick=now;
+        if(views.self>=0 && views.self<16){
+            const auto& me=observed[views.self];
+            if(me.presence==Presence::Present && me.owner.local() && !me.busy && ownerCurrent(me.owner)){
+                for(int i=0;i<5;i++){
+                    const auto& p=me.parts[i];
+                    if(!p.ready || !p.resource || !p.rows || !p.count || !partCurrent(me.owner,i,p))continue;
+                    bool unique=true;
+                    for(int j=0;j<16 && unique;j++)if(j!=views.self){
+                        if(observed[j].presence==Presence::Unknown){unique=false;break;}
+                        if(observed[j].presence!=Presence::Present)continue;
+                        for(const auto& other:observed[j].parts)if(p.resource==other.resource){unique=false;break;}
+                    }
+                    if(unique)local.parts[i]={p.resource,p.rows,p.count,p.path};
+                }
+            }
+        }
+        std::lock_guard guard(npcLive::localLock);
+        npcLive::observed=std::move(local);
+    }
     auto table=published.load();
     auto next=gather(base,observed,views,GetTickCount64(),table.get());
     if(next.items.empty()){requested.store({});return;}

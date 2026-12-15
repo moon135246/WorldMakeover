@@ -1,4 +1,5 @@
 #include "Makeover.h"
+#include "NpcVariants.h"
 namespace {
 DWORD WINAPI start(void*) {
     using namespace wm;
@@ -10,6 +11,7 @@ DWORD WINAPI start(void*) {
         settingsDir=nativeRoot/L"plugins"/L"WorldMakeover";
         load();
         log("World Makeover " WMP_VERSION " pid="+std::to_string(GetCurrentProcessId()));
+        beginVariantSession();
         install();
         panelLoop();
     } catch(const std::exception& e) { log(e.what()); }

@@ -533,7 +533,7 @@ void move(Address main) {
     static ULONGLONG next{};
     auto now=GetTickCount64();
     updateLoadedPeers();
-    if(now>=next) {
+    if(npcVariantsChanged() || now>=next) {
         next=now+150;
         refresh();
     }

@@ -27,7 +27,10 @@ struct HunterProfile {
     std::vector<std::string> materialNames;
 };
 HunterProfile resolveProfile(const std::string& path,const std::string& preset,
-                             const std::vector<unsigned char>& names,const std::vector<unsigned char>& rows);
+                             const std::vector<unsigned char>& names,const std::vector<unsigned char>& rows,bool startup=false);
+void beginVariantSession();
+bool startupProfile(const std::string& scope);
+bool npcVariantsChanged();
 VariantPiece npcVariant(const std::string& path);
 const char* variantCompanion(const char* modelPath);
 }

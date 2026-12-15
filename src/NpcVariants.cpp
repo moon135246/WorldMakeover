@@ -1,5 +1,6 @@
 #include "Makeover.h"
 #include "NpcVariants.h"
+#include "NpcLive.h"
 #include <algorithm>
 #include <cstring>
 #include <fstream>
@@ -109,7 +110,7 @@ PieceLook appearance(const Bytes& bytes,const Geometry& g) {
 }
 // When there is no matching preset we only need the two small header tables.
 // No texture, vertex or index buffers are copied onto the game's frame thread.
-PieceLook readAppearance(const fs::path& file,uintmax_t size) {
+Bytes readTables(const fs::path& file,uintmax_t size) {
     require(size>=320);
     std::ifstream in(file,std::ios::binary);
     Bytes bytes(320);
@@ -121,6 +122,10 @@ PieceLook readAppearance(const fs::path& file,uintmax_t size) {
     require(len>=320 && len<=size && len<=limit);
     bytes.resize(static_cast<size_t>(len));
     require(bool(in.read(reinterpret_cast<char*>(bytes.data())+320,len-320)));
+    return bytes;
+}
+PieceLook readAppearance(const fs::path& file,uintmax_t size) {
+    auto bytes=readTables(file,size);
     return appearance(bytes,geometry(bytes));
 }
 struct Ruleset {
@@ -133,7 +138,9 @@ struct Group {
     bool main{},global{};unsigned motion{};
     uint64_t stamp{};
     std::set<unsigned> members;
-    Ruleset working;
+    uint64_t defaultId{};
+    bool hasDefault{};
+    Ruleset working,defaults;
 };
 struct Profile {
     uint64_t stamp{};
@@ -163,7 +170,7 @@ struct Profile {
         return effective && effective->working.hides(index,material);
     }
 };
-Profile readProfile(std::istream& input,const std::string& scope,const std::string& path) {
+Profile readProfile(std::istream& input,const std::string& scope,const std::string& path,bool startup=false) {
     Profile p;std::string line,tag,model,name;
     unsigned format=0,doc=0,expected=0,entries=0;
     while(std::getline(input,line)){
@@ -198,6 +205,7 @@ Profile readProfile(std::istream& input,const std::string& scope,const std::stri
         }else if(tag=="GROUP"){
             uint64_t id,selected,def;Group g;
             require(bool(row>>id>>std::quoted(name)>>std::quoted(model)>>g.main>>g.global>>selected>>def) && model==scope);
+            g.defaultId=def;
             if(doc>=142)require(bool(row>>g.motion) && g.motion<=(doc>=149?3u:2u));
             if(doc>=149){
                 int motionId{};
@@ -205,6 +213,11 @@ Profile readProfile(std::istream& input,const std::string& scope,const std::stri
             }
             require(!g.motion || (!g.main && !g.global));
             require(id && p.groups.size()<2048 && p.groups.emplace(id,std::move(g)).second);
+        }else if(tag=="PRESET"){
+            uint64_t id,preset;
+            require(bool(row>>id>>preset>>std::quoted(name)) && preset && p.groups.contains(id));
+            auto& group=p.groups.at(id);
+            if(preset==group.defaultId){require(!group.hasDefault);group.hasDefault=true;}
         }else if(tag=="MEMBER"||tag=="MESHSTAMP"||tag=="RULE"){
             uint64_t id;require(bool(row>>id)&&p.groups.contains(id));
             auto& g=p.groups.at(id);
@@ -217,14 +230,17 @@ Profile readProfile(std::istream& input,const std::string& scope,const std::stri
             }else{
                 uint64_t preset;bool shown,mesh;unsigned value;
                 require(bool(row>>preset>>shown>>mesh>>std::quoted(model)>>value));
-                // WorldDiff writes an applied preset, including unsaved manual changes, as working rules (ID 0).
-                if(preset || model!=path)continue;
-                if(mesh)(shown?g.working.shownMeshes:g.working.hiddenMeshes).insert(value);
-                else if(!shown)g.working.hiddenMaterials.insert(value);
+                if(model!=path || (preset && (!startup || preset!=g.defaultId)))continue;
+                auto& target=preset?g.defaults:g.working;
+                if(mesh)(shown?target.shownMeshes:target.hiddenMeshes).insert(value);
+                else if(!shown)target.hiddenMaterials.insert(value);
             }
         }
     }
     require((!expected || entries==expected) && input.eof()&&p.source&&p.document&&doc&&std::count_if(p.groups.begin(),p.groups.end(),[](auto& v){return v.second.main;})==1);
+    // WorldDiff ReadDocument applies each group's declared startup preset,
+    // even if it contains no RULE for this part. Missing IDs keep working rules.
+    if(startup)for(auto& [id,g]:p.groups)if(g.hasDefault)std::swap(g.working,g.defaults);
     return p;
 }
 
@@ -237,6 +253,14 @@ FileTime fileTime(const fs::path& p) {
     if(ec)return {};
     auto size=fs::file_size(p,ec);return ec?FileTime{}:FileTime{stamp,size,true};
 }
+// Capture at plugin startup, never at first NPC appearance. A preset can
+// be edited minutes before the NPC wearing its equipment is first loaded.
+std::map<std::string,FileTime> initialProfiles;
+bool initial(const std::string& scope,const FileTime& revision){
+    auto it=initialProfiles.find(scope);
+    return it!=initialProfiles.end() && revision.present && it->second==revision;
+}
+std::atomic<bool> refreshPending{};
 struct Revision {FileTime profile,model,material;bool enabled{};bool operator==(const Revision&) const=default;};
 bool enabled(const fs::path& root) {
     std::ifstream in(root/L"Settings.cfg");if(!in)return true;
@@ -251,22 +275,84 @@ void writeModel(const fs::path& target,const Bytes& bytes) {
         std::error_code ec;fs::remove(temp,ec);throw BadData{};
     }
 }
-VariantPiece prepare(const std::string& path,const fs::path& wdp,const Revision& revision) {
-    if(!revision.enabled)return {{},VariantState::Paused};
-    if(!revision.profile.present)return {};
-    if(!revision.model.present)return {{},VariantState::Mismatch};
-    require(revision.profile.size>0 && revision.profile.size<=8*1024*1024);
+using Mask=std::vector<unsigned char>;
+struct Plan {
+    Geometry geometry;
+    Mask saved,previous;
+    // Only the static clothing choice follows the hunter. Leave the
+    // actor-specific motion groups and their conditions to WorldDiff.
+    Mask fixed;
+};
+VariantPiece planFor(const std::string& path,const fs::path& wdp,const Revision& rev,Plan& plan) {
+    if(!rev.enabled)return {{},VariantState::Paused};
+    if(!rev.profile.present)return {};
+    if(!rev.model.present)return {{},VariantState::Mismatch};
+    require(rev.profile.size && rev.profile.size<=8*1024*1024 && rev.model.size<=512u*1024*1024);
     std::ifstream input(wdp,std::ios::binary);require(bool(input));
-    auto profile=readProfile(input,scopeOf(path),path);
+    auto scope=scopeOf(path);
+    const bool boot=initial(scope,rev.profile);
+    auto profile=readProfile(input,scope,path,boot);
+    auto bytes=readTables(nativeRoot/(path+".mod3"),rev.model.size);
+    auto g=geometry(bytes);
+    if(!profile.matches(g))return {{},VariantState::Mismatch};
+    for(unsigned i=0;i<g.meshes.size();i++){
+        plan.saved.push_back(profile.hides(i,g.materials[g.meshes[i].material],g.stamp));
+        plan.fixed.push_back(std::any_of(profile.groups.begin(),profile.groups.end(),[&](auto& pair){
+            auto& group=pair.second;
+            return group.motion && group.stamp==g.stamp && group.members.contains(i);
+        }));
+    }
+    if(boot){
+        for(auto& [id,group]:profile.groups)if(group.hasDefault)std::swap(group.working,group.defaults);
+        for(unsigned i=0;i<g.meshes.size();i++)
+            plan.previous.push_back(profile.hides(i,g.materials[g.meshes[i].material],g.stamp));
+        if(plan.previous==plan.saved)plan.previous.clear();
+    }
+    auto look=appearance(bytes,g);
+    plan.geometry=std::move(g);
+    return {{},VariantState::Matched,0,look};
+}
+// Consume a decision only for this exact local piece. Never dereference
+// game pointers on the worker. Keep saved decisions for unobserved meshes.
+Mask liveMask(const std::string& path,const Plan& plan,const npcLive::Local& local,
+              const npcLive::Shared* shared,DWORD now,bool confirmed=false){
+    const auto& fallback=confirmed && !plan.previous.empty()?plan.previous:plan.saved;
+    auto result=fallback;
+    if(!shared || !shared->enabled || !npcLive::fresh(*shared,now) || shared->overflow || result.empty())return result;
+    const auto& g=plan.geometry;
+    const auto source=std::find_if(local.parts.begin(),local.parts.end(),[&](const auto& p){
+        return p.path==path && p.resource && p.rows && p.count==result.size();
+    });
+    if(source==local.parts.end())return result;
+    LONG count=shared->rowCount;
+    if(count<1 || count>8192)return result;
+    Mask seen(result.size());
+    for(LONG j=0;j<count;++j){
+        const auto& r=shared->rows[j];
+        if(r.ready!=1 || r.resource!=source->resource || r.index>=source->count || plan.fixed[r.index])continue;
+        DWORD tick=DWORD(r.lastTick);
+        if(!r.hits || DWORD(now-tick)>220 || !r.originalVisible || r.query!=source->rows+80ull*r.index ||
+           r.count!=source->count || r.materials!=g.materials.size() || std::strncmp(r.path,path.c_str(),sizeof(r.path)))continue;
+        const auto& m=g.meshes[r.index];
+        if(m.material!=r.material || m.group!=r.group || m.lod!=r.lod || r.hash!=g.materials[m.material])continue;
+        const bool off=r.hide!=0;
+        if(r.ready!=1 || DWORD(r.lastTick)!=tick)continue;
+        // A slot transition can briefly leave two rows with the same resource.
+        if(seen[r.index])result[r.index]=fallback[r.index];
+        else result[r.index]=off;
+        seen[r.index]=1;
+    }
+    return result;
+}
+VariantPiece render(const std::string& path,const Revision& revision,const Plan& plan,const Mask& mask) {
     auto original=nativeRoot/(path+".mod3");
-    require(revision.model.present&&revision.model.size<=512u*1024*1024);
     Bytes bytes(static_cast<size_t>(revision.model.size));
     std::ifstream file(original,std::ios::binary);require(bool(file.read(reinterpret_cast<char*>(bytes.data()),bytes.size())));
     auto g=geometry(bytes);
-    if(!profile.matches(g))return {{},VariantState::Mismatch};
+    require(g.stamp==plan.geometry.stamp && mask.size()==g.meshes.size());
     unsigned hidden=0;
     for(unsigned i=0;i<g.meshes.size();i++){
-        if(profile.hides(i,g.materials[g.meshes[i].material],g.stamp)){
+        if(mask[i]){
             // Each MOD3 row owns its index count. Keep all buffers, offsets, bones and material IDs intact.
             std::fill_n(bytes.begin()+g.offset+i*80+32,4,static_cast<unsigned char>(0));hidden++;
         }
@@ -293,38 +379,110 @@ VariantPiece prepare(const std::string& path,const fs::path& wdp,const Revision&
     if(!fs::exists(dest)||fs::file_size(dest)!=bytes.size())writeModel(dest,bytes);
     return {alias,VariantState::Matched,hidden,look};
 }
-struct Cached {VariantPiece value{{},VariantState::Loading};Revision revision{};bool scanned{};ULONGLONG requested{};};
+struct Cached {VariantPiece value{{},VariantState::Loading};ULONGLONG requested{};};
 std::mutex cacheLock;
 std::map<std::string,Cached> cache;
-void watch() {
-    const auto root=nativeRoot/L"plugins/WorldDiff";
-    for(;;){
-        std::vector<std::string> paths;
-        {std::lock_guard guard(cacheLock);auto now=GetTickCount64();
-         for(auto& [p,c]:cache)if(now-c.requested<3000)paths.push_back(p);}
-        struct Update {std::string path;Revision revision;VariantPiece piece;};
-        std::vector<Update> updates;
-        const bool active=enabled(root);
-        for(auto& p:paths){
-            auto wdp=root/L"Presets"/(scopeOf(p)+".wdp");
-            Revision rev{fileTime(wdp),fileTime(nativeRoot/(p+".mod3")),fileTime(nativeRoot/(p+".mrl3")),active};
-            {std::lock_guard guard(cacheLock);auto& item=cache.at(p);if(item.scanned&&item.revision==rev)continue;}
-            VariantPiece next;
-            try{next=prepare(p,wdp,rev);}
-            catch(const std::exception&){next.state=VariantState::Error;}
-            catch(const BadData&){next.state=VariantState::Error;}
-            if(next.state!=VariantState::Matched && rev.model.present) {
-                try{next.look=readAppearance(nativeRoot/(p+".mod3"),rev.model.size);}
-                catch(const std::exception&){} catch(const BadData&){}
+struct Watch {
+    Revision rev{};
+    bool valid{},failed{};
+    ULONGLONG checked{},retry{},seen{};
+    Plan plan;
+    Mask applied,candidate;
+    VariantPiece value;
+};
+struct Update {std::string path;VariantPiece piece;};
+struct Watcher {
+    const fs::path root=nativeRoot/L"plugins/WorldDiff";
+    std::map<std::string,Watch> watched;
+    // Reapplying the previous session's choice can produce identical WDP
+    // bytes. WorldDiff skips that write. Keep a verified match in memory
+    // across off-screen periods, never across a new game process.
+    std::set<std::string> confirmed;
+    npcLive::Connection connection;
+    ULONGLONG nextDisk{};
+    bool enabledDisk=true;
+    Revision revision(const std::string& path,const fs::path& preset,bool active) const {
+        return {fileTime(preset),fileTime(nativeRoot/(path+".mod3")),fileTime(nativeRoot/(path+".mrl3")),active};
+    }
+    void poll(const std::vector<std::string>& paths,ULONGLONG now,const npcLive::Shared* live,const npcLive::Local& local) {
+        if(now>=nextDisk){enabledDisk=enabled(root);nextDisk=now+90;}
+        bool active=live?live->enabled!=0:enabledDisk;
+        std::vector<Update> changes;
+        for(const auto& path:paths){
+            auto& w=watched[path];w.seen=now;
+            if(w.failed && now<w.retry)continue;
+            auto scope=scopeOf(path);
+            auto preset=root/L"Presets"/(scope+".wdp");
+            bool check=!w.valid || w.failed || w.rev.enabled!=active || now-w.checked>=75;
+            auto rev=check?revision(path,preset,active):w.rev;
+            if(check)w.checked=now;
+            bool changed=!w.valid || w.failed || w.rev!=rev;
+            // Distinguish a short replace window from deliberate removal.
+            if(changed && !w.failed && w.valid && w.rev.profile.present && !rev.profile.present){
+                w.failed=true;w.retry=now+110;continue;
             }
-            if(fileTime(wdp)!=rev.profile || fileTime(nativeRoot/(p+".mod3"))!=rev.model)continue;
-            updates.push_back({p,rev,next});
-            log("NPC WDP "+p+" state="+std::to_string(int(next.state))+" hidden="+std::to_string(next.hidden));
+            try{
+                Plan next;
+                auto piece=changed?planFor(path,preset,rev,next):w.value;
+                const Plan& plan=changed?next:w.plan;
+                auto mask=liveMask(path,plan,local,live,DWORD(now),confirmed.contains(path));
+                if(!changed && mask==w.applied){w.candidate.clear();continue;}
+                // Avoid baking a half-drawn frame while a preset is switching.
+                if(!changed && mask!=w.candidate){w.candidate=std::move(mask);continue;}
+                if(piece.state==VariantState::Matched){
+                    if(changed && w.valid && w.value.state==VariantState::Matched && mask==w.applied &&
+                       w.rev.model==rev.model && w.rev.material==rev.material && w.plan.geometry.stamp==plan.geometry.stamp)
+                        piece=w.value;
+                    else if(!changed || std::find(mask.begin(),mask.end(),1)!=mask.end())
+                        piece=render(path,rev,plan,mask);
+                }else if(rev.model.present){
+                    try{piece.look=readAppearance(nativeRoot/(path+".mod3"),rev.model.size);}
+                    catch(const std::exception&){} catch(const BadData&){}
+                }
+                if(revision(path,preset,active)!=rev){w.checked=0;continue;}
+                const bool publish=!w.valid || piece.model!=w.value.model || piece.state!=w.value.state ||
+                    piece.hidden!=w.value.hidden || piece.look!=w.value.look;
+                if(!initial(scope,rev.profile) || (piece.state==VariantState::Matched && mask==plan.saved))
+                    confirmed.erase(path);
+                else if(!changed && !plan.previous.empty() && mask==plan.previous)
+                    confirmed.insert(path);
+                if(changed)w.plan=std::move(next);
+                w.rev=rev;w.failed=false;w.valid=true;w.value=piece;
+                w.applied=std::move(mask);w.candidate.clear();
+                if(publish){
+                    changes.push_back({path,piece});
+                    auto source=!changed || w.applied!=w.plan.saved?"live":initial(scope,rev.profile)?"startup":"working";
+                    log("NPC WDP "+path+" state="+std::to_string(int(piece.state))+" hidden="+std::to_string(piece.hidden)+
+                        " source="+source);
+                }
+            }catch(...){
+                // Never publish partial files or turn a temporary read failure
+                // into a permanent revision. Retain the last good outfit.
+                if(!w.failed)log("NPC WDP retry "+path);
+                if(!w.valid && !w.failed)changes.push_back({path,{{},VariantState::Error}});
+                w.failed=true;w.retry=now+200;
+            }
         }
+        std::erase_if(watched,[&](auto& item){return now-item.second.seen>4000;});
+        if(!changes.empty()){
+            std::lock_guard guard(cacheLock);
+            for(auto& update:changes)cache[update.path].value=std::move(update.piece);
+            refreshPending.store(true,std::memory_order_release);
+        }
+    }
+};
+void watch() {
+    Watcher worker;
+    for(;;){
+        auto now=GetTickCount64();
+        std::vector<std::string> paths;
         {std::lock_guard guard(cacheLock);
-         for(auto& update:updates){auto& item=cache.at(update.path);item.value=std::move(update.piece);
-             item.revision=update.revision;item.scanned=true;}}
-        Sleep(650);
+         for(auto& [p,c]:cache)if(now<=c.requested+3000)paths.push_back(p);}
+        if(paths.empty()){worker.watched.clear();Sleep(85);continue;}
+        npcLive::wanted.store(now+3200,std::memory_order_relaxed);
+        auto live=worker.connection.read(now);
+        worker.poll(paths,now,live,npcLive::snapshot(now));
+        Sleep(live?20:45);
     }
 }
 }
@@ -332,7 +490,7 @@ void watch() {
 // signature path as the private NPC resources. Only the two small tables
 // are copied. No skeleton, vertices, materials or shared mesh flags are written.
 HunterProfile resolveProfile(const std::string& path,const std::string& preset,
-                             const std::vector<unsigned char>& names,const std::vector<unsigned char>& rows) {
+                             const std::vector<unsigned char>& names,const std::vector<unsigned char>& rows,bool startup) {
     HunterProfile result;
     try {
         auto scope=scopeOf(path);
@@ -340,7 +498,7 @@ HunterProfile resolveProfile(const std::string& path,const std::string& preset,
         require(preset.size()<=8*1024*1024 && !names.empty() && !rows.empty() &&
             names.size()%128==0 && rows.size()%80==0 && names.size()/128<=65535 && rows.size()/80<=65535);
         std::istringstream text(preset);
-        auto profile=readProfile(text,scope,path);
+        auto profile=readProfile(text,scope,path,startup);
         const uint64_t begin=320,table=begin+names.size();
         Bytes bytes(table+rows.size());
         auto write=[&](size_t offset,auto value){std::memcpy(bytes.data()+offset,&value,sizeof(value));};
@@ -366,6 +524,25 @@ HunterProfile resolveProfile(const std::string& path,const std::string& preset,
     catch(const std::exception&){result.state=VariantState::Error;result.meshes.clear();}
     return result;
 }
+void beginVariantSession() {
+    initialProfiles.clear();
+    const auto root=nativeRoot/L"plugins/WorldDiff/Presets";
+    std::error_code ec;
+    for(fs::directory_iterator it(root,ec),end;!ec && it!=end;it.increment(ec)){
+        const auto& file=it->path();
+        auto name=file.filename().wstring();
+        if(name.size()!=14 || _wcsnicmp(name.c_str(),L"pl",2) || name[5]!=L'_' ||
+           _wcsicmp(name.c_str()+10,L".wdp") || name.find_first_not_of(L"0123456789",2)!=5 ||
+           name.find_first_not_of(L"0123456789",6)!=10)continue;
+        std::string scope="pl";
+        for(size_t i=2;i<10;i++)scope+=static_cast<char>(name[i]);
+        initialProfiles.emplace(scope,fileTime(file));
+    }
+}
+bool startupProfile(const std::string& scope){
+    return initial(scope,fileTime(nativeRoot/L"plugins/WorldDiff/Presets"/(scope+".wdp")));
+}
+bool npcVariantsChanged(){return refreshPending.exchange(false,std::memory_order_acq_rel);}
 VariantPiece npcVariant(const std::string& path) {
     if(scopeOf(path).empty())return {};
     std::lock_guard guard(cacheLock);auto& item=cache[path];item.requested=GetTickCount64();
