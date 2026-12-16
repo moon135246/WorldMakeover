@@ -76,6 +76,23 @@ bool installNpcRuntime(uintptr_t base);
 void updateLoadedPeers();
 void flushHunterLog();
 std::wstring npcResult(const std::string& key);
+// Opaque equality tokens only. The panel never dereferences a game address.
+struct LivePiece {
+    uintptr_t unit{},model{};
+    std::string path;
+    bool chain{};
+    bool operator==(const LivePiece&) const=default;
+};
+struct Subject {
+    uintptr_t actor{},record{},token{};
+    uint64_t generation{};
+    unsigned npc{},matched{},invalid{},unlisted{};
+    int seat{-1};
+    bool scene{},remote{};
+    std::string body;
+    std::array<LivePiece,5> pieces{};
+    bool operator==(const Subject&) const=default;
+};
 struct NpcStatus {
     std::string body;
     std::wstring text;
@@ -83,6 +100,7 @@ struct NpcStatus {
     std::array<unsigned,5> hidden{};
     bool applied{};
     bool preview{};
+    std::vector<Subject> instances;
     bool operator==(const NpcStatus&) const = default;
 };
 NpcStatus npcStatus(const std::string& key);

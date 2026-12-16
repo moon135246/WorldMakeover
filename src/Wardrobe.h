@@ -1,12 +1,13 @@
 #pragma once
 #include "HunterRoster.h"
+#include "ShapeCatalog.h"
 #include <algorithm>
 #include <bit>
 #include <cwctype>
 #include <set>
 
 namespace wm::wardrobe {
-enum class Tab { All, Installed, Presets, Singles };
+enum class Tab { All, Installed, Presets, Keys, Singles };
 constexpr int visibleRows=9;
 struct Row {
     const Donor* donor{};
@@ -14,6 +15,7 @@ struct Row {
     std::wstring title, model;
     unsigned installed{};
     bool preset{};
+    unsigned keyed{},femaleKeys{},maleKeys{};
     bool operator==(const Row&) const=default;
     bool allows(int i) const {
         if(i<0) return !suit || (donor?donor->complete():
@@ -125,7 +127,18 @@ inline std::vector<Target> targets(const Rules& config) {
     return result;
 }
 struct Catalog {
+    ShapeIndex shapes;
     std::set<std::wstring> presets;
+    // A series file does not establish that this mesh or sex matches it.
+    unsigned presetFiles(const Subject& live) const {
+        unsigned bits=0;
+        for(int i=0;i<5;i++){
+            auto& m=live.pieces[i];auto& p=m.path;
+            if(m.unit && p.size()>21 && (p.starts_with("pl\\f_equip\\pl") || p.starts_with("pl\\m_equip\\pl")) &&
+               p[21]=='\\' && presets.contains(wide(p.substr(11,10))))bits|=1u<<i;
+        }
+        return bits;
+    }
     void scan() {
         presets.clear();
         std::error_code ec;
@@ -135,10 +148,15 @@ struct Catalog {
             if(fold(i->path().extension().wstring())==L".wdp" && i->is_regular_file(ec))
                 presets.insert(fold(i->path().stem().wstring()));
     }
-    std::vector<Row> rows(bool npc,bool male,Tab tab,std::wstring query,const std::vector<Row>* knownSingles=nullptr) const {
+    std::vector<Row> rows(bool npc,bool male,Tab tab,std::wstring query,const std::vector<Row>* knownSingles=nullptr,char wearer=0) const {
         query=fold(std::move(query));
         std::vector<Row> result;
         auto add=[&](Row r) {
+            if(r.suit){
+                r.keyed=npc?(male?r.maleKeys:r.femaleKeys):
+                    wearer=='f'?r.femaleKeys:wearer=='m'?r.maleKeys:r.femaleKeys|r.maleKeys;
+            }else if(r.donor && keyed(extensionOf(shapes,r.donor->path)))r.keyed=2;
+            if(tab==Tab::Keys && !r.keyed)return;
             if(tab==Tab::Installed && !r.installed) return;
             if(tab==Tab::Presets && !r.preset) return;
             if(!query.empty() && fold(r.title+L" "+r.model).find(query)==std::wstring::npos) return;
@@ -164,7 +182,7 @@ struct Catalog {
             const auto d=male?man:female;
             const auto model=wide(s.model);
             add({npc?d:nullptr,&s,s.name,model,npc?d->installed:(female->installed|man->installed),
-                 presets.contains(model)});
+                 presets.contains(model),0,keyedParts(shapes,*female),keyedParts(shapes,*man)});
         }
         // Keep complete installed rows first and preserve the armor table order
         // within each group. A preset may outlive its local mesh files.

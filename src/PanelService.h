@@ -2,6 +2,7 @@
 #include "PanelHub.h"
 #include "PanelTheme.h"
 #include "Wardrobe.h"
+#include "LinkInspect.h"
 #include <deque>
 #include <mutex>
 #include <optional>
@@ -13,9 +14,10 @@ struct Contents {
     Catalog catalog;
     std::vector<Row> singles;
     std::vector<Target> roles;
-    bool same(const Contents& o) const {
-        return roles==o.roles && catalog.presets==o.catalog.presets && singles==o.singles;
+    bool sameRows(const Contents& o) const {
+        return catalog.shapes==o.catalog.shapes && catalog.presets==o.catalog.presets && singles==o.singles;
     }
+    bool same(const Contents& o) const {return roles==o.roles && sameRows(o);}
 };
 struct Session {
     Target target{"self",L"本地猎人"};
@@ -40,6 +42,8 @@ struct Reply {
 struct PanelService {
     hub::Binding hub;
     ThemePreference theme;
+    ShapeCache shapeCache;
+    LinkService link;
     HANDLE wake=CreateEventW(nullptr,FALSE,FALSE,nullptr);
     std::atomic<bool> rescan{true},stopping{};
     std::atomic<std::shared_ptr<const Contents>> contents;
@@ -121,6 +125,7 @@ struct PanelService {
     }
     void scan(ULONGLONG now) {
         bool open=panelShown.load();
+        link.poll(now,open);
         bool full=rescan.exchange(false) || (open && now>=nextScan);
         auto roster=rosterVersion.load();
         auto prior=contents.load();
@@ -129,6 +134,7 @@ struct PanelService {
         if(full || !prior){
             refreshBodies();refreshNpcLabels();
             fresh->catalog.scan();
+            fresh->catalog.shapes=shapeCache.scan();
             fresh->singles=fresh->catalog.rows(true,false,Tab::Singles,L"");
             nextScan=now+2500;
         }else{

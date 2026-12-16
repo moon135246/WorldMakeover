@@ -1,5 +1,6 @@
 #pragma once
 #include "HunterEngine.h"
+#include "MeshRecovery.h"
 
 namespace wm::hunter {
 struct Scheduler {
@@ -98,7 +99,22 @@ struct Scheduler {
             auto& a=entries[k];
             if(capture[k].presence!=Presence::Present)return;
             int before=batch.remaining;
+            const auto saved=a.view.policy;
+            auto& plan=mesh::recovery();
+            bool started=false;
+            int part=plan.temporary(capture[k],a.generation,saved,batch.now,started);
+            // A player may have switched to the same ID by hand. Do not
+            // acquire that outfit unless it belongs to our own pending lease.
+            if(part>=0 && started && (!a.lease[part].held || a.lease[part].issued!=plan.neutral))part=-1;
+            if(part>=0)a.view.policy[part]=plan.neutral;
             maintain(a,capture[k],k==local?nullptr:&entries[local].view,batch);
+            if(part>=0){
+                a.view.policy=saved;
+                a.view.finished&=~(1u<<part); // followers never inherit the temporary piece
+                a.view.pending|=1u<<part;
+                a.view.target[part]=-1;
+                batch.fast=true;
+            }
             if(a.active())managed|=1u<<k;
             else managed&=~(1u<<k);
             if(before!=batch.remaining && !batch.available())cursor=(k+1u)%16;

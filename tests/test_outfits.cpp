@@ -30,6 +30,55 @@ void fixtures(const fs::path& root) {
         <<"npc npc\\npc019\\mod\\npc019 pl\\f_equip\\pl105_0000\\body\\mod\\f_body105_0000\n";
     load();
 }
+uint32_t __cdecl submitMock(const parts::Part* item,uint32_t n,uint32_t stride){
+    if(stride!=160 || n!=2 || !item)return 0;
+    return item[0].serial!=item[1].serial && item[0].context!=item[1].context &&
+           item[0].resource==item[1].resource && item[0].part==1 && item[1].part==1 &&
+           item[0].hidden[0]==0 && item[1].hidden[1]==1;
+}
+uint32_t __cdecl queryMock(const parts::Part* item,uint8_t* out,uint32_t n){
+    if(item->kind!=parts::Npc || item->part!=1 || n!=2)return 0;
+    out[0]=item->actor==1001;out[1]=1;return 1;
+}
+void liveMounts(){
+    parts::Continuity state;
+    check(!state.use(true,false,1,10) && state.use(true,true,1,100) &&
+          state.use(true,false,1,521) && state.use(true,false,1,849) && !state.use(true,false,1,850),
+          "421ms assembly gap retains mounts, repeated misses cannot extend 750ms deadline");
+    check(state.use(true,true,1,1000) && !state.use(true,false,2,1001) &&
+          !state.use(true,false,1,1002) && state.use(true,true,1,1003) &&
+          !state.use(false,false,1,1004) && !state.use(true,true,0,1005),
+          "owner loss, provider removal and character switch immediately end continuity");
+    auto file=R"(pl\f_equip\pl106_0000\body\mod\f_body106_0000)";
+    check(parts::slotOf(file)==1 && parts::slotOf("plugins\\worldmakeover\\cache\\alias")==5,
+          "standalone body maps to body, private cache is not an original asset");
+    auto info=std::make_shared<VariantGeometry>();
+    info->stamp=123;info->traits={VariantGeometry::Large|VariantGeometry::Face,VariantGeometry::Large|VariantGeometry::Hair};
+    auto base=std::make_shared<parts::Mask>(parts::Mask{0,1});
+    parts::Batch batch({submitMock,queryMock});
+    Outfit actors[2];
+    for(int k=0;k<2;k++){
+        auto& actor=actors[k];actor.modelPaths=actor.sources={file};
+        actor.parts[0]=std::make_unique<MountedPart>();
+        auto& unit=*actor.parts[0];unit.ref.unit=100+k;unit.physics.model=700;
+        unit.variant.geometry=info;unit.variant.baseline=base;
+        unsigned n{};PieceLook look;
+        describeMount(batch,actor,1001+k,0,look,n,1500);
+        check(look.face==bool(k) && !look.hair && n==unsigned(2-k),"actor-specific coverage and hidden rows");
+        check(!batch.add(1001+k,100+k,700,unit.serial,1,parts::Npc,file,123,base),"duplicate context rejected");
+        unit.variant={};
+    }
+    base.reset();
+    check(batch.send(),"immutable baseline still alive, targets never written into next input");
+    parts::Batch partial({submitMock,nullptr});
+    check(!partial.send(),"incomplete ABI disables bridge");
+    parts::Batch stale({submitMock,queryMock});
+    auto& actor=actors[1];actor.parts[0]->variant.geometry=info;
+    actor.parts[0]->variant.baseline=std::make_shared<parts::Mask>(1,uint8_t(1));
+    unsigned count=3;PieceLook old{};old.hair=true;
+    describeMount(stale,actor,1002,0,old,count,1800);
+    check(count==3 && old.hair && stale.result.empty(),"no target retains baseline without another actor's last mask");
+}
 void mounts() {
     Outfit before;
     before.sources=before.modelPaths={"h","b","a","w","l"};
@@ -114,5 +163,5 @@ int wmain(int argc,wchar_t** argv) {
     load();
     check(rules.load()->npcById.at("npc002").overrides==Parts{} && rules.load()->npcById.at("npc709").overrides==Parts{},
           "malformed keys, missing parts and overrides without base ignored");
-    mounts();
+    mounts();liveMounts();
 }

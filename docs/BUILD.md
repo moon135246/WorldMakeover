@@ -4,7 +4,7 @@
 
 Windows x64，Visual Studio 2022 或 Build Tools 的「使用 C++ 的桌面开发」工作负载及 Windows SDK。发布验证使用 MSVC 19.43.34810。构建脚本通过 vswhere 查找工具链，使用静态运行库。离线测试脚本面向 PowerShell 7。打包需要 Python 3.10 或更新版本，只使用标准库。
 
-已包含构建所需的 SafetyHook、Zydis、Hub ABI 头文件和游戏资源索引。编译不需要游戏目录、差分管理器源码或网络。
+已包含构建所需的 SafetyHook、Zydis、Hub 与形态键系统的 ABI 头文件和游戏资源索引。编译不需要游戏目录、差分管理器源码或网络。
 
 ## 在仓库根目录编译
 
@@ -27,12 +27,13 @@ Windows x64，Visual Studio 2022 或 Build Tools 的「使用 C++ 的桌面开�
 | 测试 | 验证内容 |
 | --- | --- |
 | test_npc_pose | 原生骨链与换装骨链的动作匹配 |
-| test_npc_runtime | NPC 角色分派和装配路径 |
+| test_npc_runtime | NPC 角色分派、单件重挂、网格边界、异常复核与冷却 |
 | test_npc_sync | 合成模型与差分预设，检查启动默认、同装实时显隐、写入重试和重启恢复 |
+| test_peer_sync | 队友混搭、预设匹配和差分接口的逐件核验 |
 | test_handler | 接待员 17 套衣装、两种模式切换、集会人员规则和界面布局 |
 | test_outfits | 整套、混搭与配置回读 |
 | test_wardrobe | 目标、部位与独立界面绘制 |
-| test_peer_refresh | 模拟名册、跟随、恢复、快速切换与满员调度 |
+| test_peer_refresh | 模拟名册、跟随、恢复、快速切换、满员调度和共享模型的五部位恢复 |
 | test_hub | ABI 注册、异常返回、页面布局与点击范围 |
 | test_lifetime | 隐藏窗口、主题切换和销毁后重建 |
 

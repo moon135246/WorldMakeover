@@ -14,6 +14,77 @@ void check(bool ok,const char* label) {
 }
 int main() {
     using namespace wm;
+    {
+        // A small v237 fixture with a nonzero submesh start, six useful
+        // index bytes and two padding bytes. No mod data is needed.
+        Block file(456);
+        std::memcpy(file.data(),"MOD\0\xed\0",6);
+        put(file,8,uint16_t(1));put(file,16,3u);put(file,24,48u);
+        put(file,72,320ull);put(file,80,400ull);put(file,88,448ull);put(file,96,456ull);
+        put(file,322,uint16_t(3));file[334]=12;put(file,336,1u);put(file,352,3u);
+        put(file,448,uint16_t(1));put(file,450,uint16_t(2));put(file,452,uint16_t(3));
+        file[454]=file[455]=255;
+        auto layout=mesh::decode(file);
+        auto bytes=mesh::Span(file).subspan(400,54);
+        check(layout.rows.size()==1 && layout.inspect(bytes).state==mesh::Fault::Clean,"R16 tail padding");
+        put(file,412,-1460.f);
+        auto fault=layout.inspect(bytes);
+        check(fault.state==mesh::Fault::Position && fault.offset==12,"first active row position");
+        check(!mesh::decode(file).rows.empty(),"authored large position allowed");
+        put(file,412,0x7fc00000u);
+        check(layout.inspect(bytes).bad() && mesh::decode(file).rows.empty(),"nonfinite disk data never eligible");
+        put(file,412,0.f);put(file,448,uint16_t(0));
+        check(layout.inspect(bytes).state==mesh::Fault::Index && mesh::decode(file).rows.empty(),"lower bound and malformed baseline");
+        put(file,448,uint16_t(1));put(file,88,~0ull);
+        check(mesh::decode(file).rows.empty(),"invalid range rejected");
+        mesh::Watch watch;
+        watch.job.layout=std::make_shared<mesh::Layout>(layout);
+        mesh::Record rec{{"fixture",800,{{mesh::Kind::Npc,2,15,100,101}}}};
+        watch.report(rec,fault,1000);
+        check(!mesh::recovery().active(1000)&&rec.due==1185,"single read insufficient");
+        watch.report(rec,{},1200);
+        check(!mesh::recovery().active(1200)&&!rec.first.bad(),"transient cleared");
+        watch.report(rec,fault,1400);
+        ++watch.job.layout->stamp;
+        watch.report(rec,fault,1600);
+        check(!mesh::recovery().active(1600),"different original rejected");
+        watch.report(rec,fault,1800);
+        auto different=fault;different.offset+=4;
+        watch.report(rec,different,2000);
+        check(!mesh::recovery().active(2000),"different position rejected");
+        watch.report(rec,fault,2200);watch.report(rec,fault,2400);
+        check(mesh::recovery().active(2400),"repeated evidence triggers native reload");
+        mesh::recovery()={};
+        watch.report(rec,fault,3000);watch.report(rec,fault,3200);
+        check(!mesh::recovery().active(3200),"same asset cooldown");
+        for(unsigned slot=0;slot<5;slot++){
+            mesh::Group group{"source",800,{}};
+            mesh::Holder h{mesh::Kind::Npc,slot,15,100,101};
+            group.holders.push_back(h);
+            mesh::Plan plan{group,-1,1000,1000};
+            check(plan.release(100,15,800,slot)&&!plan.release(100,16,800,slot)&&
+                  !plan.release(102,15,800,slot)&&!plan.release(100,15,801,slot)&&
+                  !plan.release(100,15,800,(slot+1)%5),"only affected NPC generation and part");
+            Outfit a,b;a.sources=b.sources=a.modelPaths=b.modelPaths=std::vector<std::string>(5,"source");
+            for(auto& x:a.parts)x=std::make_unique<MountedPart>();
+            a.released=1u<<slot;a.modelPaths[slot].clear();
+            unsigned reused=0;
+            check(stageParts(b,&a,[&](size_t i,MountedPart&){return i==slot;},reused)==5 &&
+                  reused==4,"all NPC slots preserve the other four");
+        }
+        BathStage stage;
+        std::vector<std::string> paths(5);
+        check(!stage.defer(paths,false,false),"other torsos do not wait");
+        paths[1]=bathBody;paths[2]=bathArm;
+        check(!stage.defer(paths,true,true),"already mounted bath set does not wait");
+        Outfit before,after;before.sources=before.modelPaths=after.sources=after.modelPaths=paths;
+        for(size_t i=0;i<5;++i)before.parts[i]=std::make_unique<MountedPart>();
+        auto serial=before.parts[2]->serial;
+        before.modelPaths[1].clear();before.released=2;
+        unsigned reused=0;
+        auto slot=stageParts(after,&before,[](size_t i,MountedPart&){return i==1;},reused);
+        check(slot==5 && reused==4 && after.parts[2]->serial==serial,"body repair preserves four other registrations");
+    }
     gameBase=0x140000000ull;
     Block owner(0x14000),child(0xb00),face(0xa00),lens(0x540),chain(0x110),node(112),joint(192);
     auto o=addr(owner),p=addr(child),f=addr(face),l=addr(lens);

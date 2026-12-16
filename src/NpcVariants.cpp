@@ -1,6 +1,7 @@
 #include "Makeover.h"
 #include "NpcVariants.h"
 #include "NpcLive.h"
+#include "WorldDiffParts.h"
 #include <algorithm>
 #include <cstring>
 #include <fstream>
@@ -10,6 +11,7 @@
 #include <set>
 #include <sstream>
 #include <thread>
+#include <string_view>
 
 namespace wm {
 namespace {
@@ -73,17 +75,82 @@ Geometry geometry(const Bytes& bytes) {
     }
     auto text=signature.str();g.stamp=hashBytes(text.data(),text.size());return g;
 }
+// Some authors reuse a single MRL3 across the entire outfit and give MOD3
+// materials numbered names. Follow just the bound color texture of each
+// material. The texture list alone says nothing about which part owns a face.
+using TextureHints=std::map<uint32_t,uint8_t>;
+uint8_t textureHint(std::string_view path) {
+    const auto split=path.find_last_of("\\/");
+    std::string leaf(path.substr(split==path.npos?0:split+1));
+    for(auto& c:leaf)if(c>='A' && c<='Z')c=char(c+('a'-'A'));
+    std::string_view key=leaf;
+    if(key.ends_with(".tex"))key.remove_suffix(4);
+    for(std::string_view suffix:{"_bm","_alb","_albedo","_basecolor","_diffuse"}){
+        if(key.ends_with(suffix)){key.remove_suffix(suffix.size());break;}
+    }
+    if(key=="face")return VariantGeometry::Face;
+    if(key=="hair")return VariantGeometry::Hair;
+    if(key=="body")return VariantGeometry::Body;
+    return 0;
+}
+TextureHints parseMaterialHints(const Bytes& bytes) {
+    require(bytes.size()>=40 && !memcmp(bytes.data(),"MRL\0",4) && field<uint32_t>(bytes,4)==12);
+    const auto materials=field<uint32_t>(bytes,16),textures=field<uint32_t>(bytes,20);
+    const auto textureTable=field<uint64_t>(bytes,24),materialTable=field<uint64_t>(bytes,32);
+    require(materials && materials<=8192 && textures && textures<=32768 &&
+            textureTable>=40 && textureTable<=bytes.size() && textures<=(bytes.size()-textureTable)/272 &&
+            materialTable>=textureTable+272ull*textures && materialTable<=bytes.size() &&
+            materials<=(bytes.size()-materialTable)/56);
+    TextureHints hints;
+    for(unsigned i=0;i<materials;++i){
+        const auto row=materialTable+56ull*i;
+        const auto hash=field<uint32_t>(bytes,row+4);
+        const auto size=field<uint32_t>(bytes,row+16);
+        const auto bindings=8u*field<uint16_t>(bytes,row+22);
+        const auto offset=field<uint64_t>(bytes,row+48);
+        uint8_t hint=0;
+        if(bindings && bindings%16==0 && bindings<=size && bindings<=16384 &&
+           offset>=materialTable+56ull*materials && offset<=bytes.size() && size<=bytes.size()-offset){
+            for(unsigned j=0;j<bindings;j+=16){
+                const auto p=offset+j;
+                // Texture resource (type 2), base color slot, one-based index.
+                if((bytes[p]&15)!=2 || field<uint32_t>(bytes,p+4)!=0x52ad9000u)continue;
+                if(hint){hint=0;break;}
+                const auto index=field<uint32_t>(bytes,p+8);
+                if(!index || index>textures)break;
+                const auto raw=reinterpret_cast<const char*>(bytes.data()+textureTable+272ull*(index-1)+16);
+                const size_t n=strnlen_s(raw,256);
+                if(n<256)hint=textureHint({raw,n});
+                if(!hint)break;
+            }
+        }
+        auto [it,fresh]=hints.emplace(hash,hint);
+        if(!fresh && it->second!=hint)it->second=0;
+    }
+    return hints;
+}
+TextureHints materialHints(const fs::path& file) {
+    // Optional metadata. Never reject a working MOD3 or WDP on a missing,
+    // packed, incomplete or unsupported material library.
+    std::ifstream f(file,std::ios::binary|std::ios::ate);
+    if(!f)return {};
+    const std::streamoff size=f.tellg();
+    if(size<40 || size>16*1024*1024)return {};
+    Bytes bytes(static_cast<size_t>(size));
+    if(!f.seekg(0).read(reinterpret_cast<char*>(bytes.data()),size))return {};
+    try{return parseMaterialHints(bytes);}catch(const BadData&){return {};}
+}
 // A MOD's slot name is not a guarantee of what it actually draws. Some sets
 // put the hair in body, the face and torso in arm, and a dummy triangle in helm.
 // Inspect only geometry that survives the item's own WDP, on the worker thread.
-PieceLook appearance(const Bytes& bytes,const Geometry& g) {
-    PieceLook look;
+VariantGeometry inspectGeometry(const Bytes& bytes,const Geometry& g,const TextureHints& textures) {
+    VariantGeometry info{g.stamp,std::vector<uint8_t>(g.meshes.size())};
     auto table=field<uint64_t>(bytes,0x40);
-    bool sizable=false,onlyHair=true;
+    using F=VariantGeometry;
     for(size_t i=0;i<g.meshes.size();i++) {
         auto& m=g.meshes[i];
         if(m.vertices<=3 || !field<uint32_t>(bytes,g.offset+80*i+32)) continue;
-        sizable=true;
+        auto& flags=info.traits[i];flags=F::Large;
         auto raw=reinterpret_cast<const char*>(bytes.data()+table+128*m.material);
         std::string name(raw,strnlen_s(raw,128));
         std::string lower=name;
@@ -96,17 +163,17 @@ PieceLook appearance(const Bytes& bytes,const Geometry& g) {
             return (!pos || !letter(pos-1) || (name[pos]!=lower[pos] && name[pos-1]==lower[pos-1])) &&
                 (prefixOnly || end==name.size() || !letter(end) || name[end]!=lower[end]);
         };
-        bool hair=token("hair",true);
+        const auto binding=textures.find(g.materials[m.material]);
+        const unsigned hint=binding==textures.end()?0:binding->second;
+        const bool hair=token("hair",true) || hint==F::Hair;
         if(m.vertices>=64 && hair && !token("hairpin",true) && !token("hairclip",true) &&
-           !token("hairband",true) && !token("hairtie",true)) look.hair=true;
-        if(m.vertices>=128 && token("face") && !token("mask",true) &&
-           !token("paint",true) && !token("decal",true) && !token("guard",true)) look.face=true;
-        if(m.vertices>=1000 && token("body")) look.body=true;
-        if(!hair && !token("headdress",true) && !token("ear",true)) onlyHair=false;
+           !token("hairband",true) && !token("hairtie",true)) flags|=F::Hair;
+        if(m.vertices>=128 && (token("face") || hint==F::Face) && !token("mask",true) &&
+           !token("paint",true) && !token("decal",true) && !token("guard",true)) flags|=F::Face;
+        if(m.vertices>=1000 && (token("body") || hint==F::Body)) flags|=F::Body;
+        if(!hair && !token("headdress",true) && !token("ear",true)) flags|=F::Other;
     }
-    look.placeholder=!sizable;
-    look.hairOnly=look.hair && onlyHair;
-    return look;
+    return info;
 }
 // When there is no matching preset we only need the two small header tables.
 // No texture, vertex or index buffers are copied onto the game's frame thread.
@@ -126,7 +193,8 @@ Bytes readTables(const fs::path& file,uintmax_t size) {
 }
 PieceLook readAppearance(const fs::path& file,uintmax_t size) {
     auto bytes=readTables(file,size);
-    return appearance(bytes,geometry(bytes));
+    auto material=file;material.replace_extension(".mrl3");
+    return inspectGeometry(bytes,geometry(bytes),materialHints(material)).look({});
 }
 struct Ruleset {
     std::set<unsigned> hiddenMeshes,shownMeshes,hiddenMaterials;
@@ -147,6 +215,8 @@ struct Profile {
     bool source{},document{};
     std::map<unsigned,std::array<unsigned,4>> bindings;
     std::map<uint64_t,Group> groups;
+    // A valid set preset can intentionally omit a piece, notably an empty helmet.
+    bool listed() const { return stamp || !bindings.empty(); }
     bool matches(const Geometry& g) const {
         if(stamp)return stamp==g.stamp;
         if(bindings.size()!=g.meshes.size())return false;
@@ -261,7 +331,7 @@ bool initial(const std::string& scope,const FileTime& revision){
     return it!=initialProfiles.end() && revision.present && it->second==revision;
 }
 std::atomic<bool> refreshPending{};
-struct Revision {FileTime profile,model,material;bool enabled{};bool operator==(const Revision&) const=default;};
+struct Revision {FileTime profile,model,material;bool enabled{},bridge{};bool operator==(const Revision&) const=default;};
 bool enabled(const fs::path& root) {
     std::ifstream in(root/L"Settings.cfg");if(!in)return true;
     std::string magic,tag;unsigned version;bool active;
@@ -278,6 +348,7 @@ void writeModel(const fs::path& target,const Bytes& bytes) {
 using Mask=std::vector<unsigned char>;
 struct Plan {
     Geometry geometry;
+    std::shared_ptr<const VariantGeometry> info;
     Mask saved,previous;
     // Only the static clothing choice follows the hunter. Leave the
     // actor-specific motion groups and their conditions to WorldDiff.
@@ -294,6 +365,7 @@ VariantPiece planFor(const std::string& path,const fs::path& wdp,const Revision&
     auto profile=readProfile(input,scope,path,boot);
     auto bytes=readTables(nativeRoot/(path+".mod3"),rev.model.size);
     auto g=geometry(bytes);
+    if(!profile.listed())return {{},VariantState::Unlisted};
     if(!profile.matches(g))return {{},VariantState::Mismatch};
     for(unsigned i=0;i<g.meshes.size();i++){
         plan.saved.push_back(profile.hides(i,g.materials[g.meshes[i].material],g.stamp));
@@ -308,7 +380,9 @@ VariantPiece planFor(const std::string& path,const fs::path& wdp,const Revision&
             plan.previous.push_back(profile.hides(i,g.materials[g.meshes[i].material],g.stamp));
         if(plan.previous==plan.saved)plan.previous.clear();
     }
-    auto look=appearance(bytes,g);
+    auto hints=rev.material.present?materialHints(nativeRoot/(path+".mrl3")):TextureHints{};
+    plan.info=std::make_shared<VariantGeometry>(inspectGeometry(bytes,g,hints));
+    auto look=plan.info->look({});
     plan.geometry=std::move(g);
     return {{},VariantState::Matched,0,look};
 }
@@ -357,7 +431,9 @@ VariantPiece render(const std::string& path,const Revision& revision,const Plan&
             std::fill_n(bytes.begin()+g.offset+i*80+32,4,static_cast<unsigned char>(0));hidden++;
         }
     }
-    const auto look=appearance(bytes,g);
+    // Keep the private-model path consistent with the live WorldDiff path.
+    require(plan.info && plan.info->traits.size()==mask.size());
+    const auto look=plan.info->look(mask);
     if(!hidden)return {{},VariantState::Matched,0,look};
     uint64_t digest=hashBytes(bytes.data(),bytes.size());
     auto materialTime=revision.material.stamp.time_since_epoch().count();
@@ -402,7 +478,7 @@ struct Watcher {
     ULONGLONG nextDisk{};
     bool enabledDisk=true;
     Revision revision(const std::string& path,const fs::path& preset,bool active) const {
-        return {fileTime(preset),fileTime(nativeRoot/(path+".mod3")),fileTime(nativeRoot/(path+".mrl3")),active};
+        return {fileTime(preset),fileTime(nativeRoot/(path+".mod3")),fileTime(nativeRoot/(path+".mrl3")),active,active && parts::supported(path)};
     }
     void poll(const std::vector<std::string>& paths,ULONGLONG now,const npcLive::Shared* live,const npcLive::Local& local) {
         if(now>=nextDisk){enabledDisk=enabled(root);nextDisk=now+90;}
@@ -425,12 +501,21 @@ struct Watcher {
                 Plan next;
                 auto piece=changed?planFor(path,preset,rev,next):w.value;
                 const Plan& plan=changed?next:w.plan;
-                auto mask=liveMask(path,plan,local,live,DWORD(now),confirmed.contains(path));
+                // The renderer needs intact index ranges for both sides of a transition.
+                // Its authority is the final target, never the temporary visibility
+                // of a mesh admitted for a fade-out.
+                auto mask=rev.bridge?plan.saved:liveMask(path,plan,local,live,DWORD(now),confirmed.contains(path));
                 if(!changed && mask==w.applied){w.candidate.clear();continue;}
                 // Avoid baking a half-drawn frame while a preset is switching.
                 if(!changed && mask!=w.candidate){w.candidate=std::move(mask);continue;}
                 if(piece.state==VariantState::Matched){
-                    if(changed && w.valid && w.value.state==VariantState::Matched && mask==w.applied &&
+                    if(rev.bridge){
+                        piece.model.clear();
+                        piece.hidden=unsigned(std::count(mask.begin(),mask.end(),uint8_t(1)));
+                        piece.geometry=plan.info;
+                        piece.baseline=std::make_shared<const Mask>(mask);
+                        piece.look=plan.info->look(mask);
+                    }else if(changed && w.valid && !w.rev.bridge && w.value.state==VariantState::Matched && mask==w.applied &&
                        w.rev.model==rev.model && w.rev.material==rev.material && w.plan.geometry.stamp==plan.geometry.stamp)
                         piece=w.value;
                     else if(!changed || std::find(mask.begin(),mask.end(),1)!=mask.end())
@@ -441,7 +526,7 @@ struct Watcher {
                 }
                 if(revision(path,preset,active)!=rev){w.checked=0;continue;}
                 const bool publish=!w.valid || piece.model!=w.value.model || piece.state!=w.value.state ||
-                    piece.hidden!=w.value.hidden || piece.look!=w.value.look;
+                    piece.hidden!=w.value.hidden || piece.look!=w.value.look || piece.baseline!=w.value.baseline;
                 if(!initial(scope,rev.profile) || (piece.state==VariantState::Matched && mask==plan.saved))
                     confirmed.erase(path);
                 else if(!changed && !plan.previous.empty() && mask==plan.previous)
@@ -453,7 +538,7 @@ struct Watcher {
                     changes.push_back({path,piece});
                     auto source=!changed || w.applied!=w.plan.saved?"live":initial(scope,rev.profile)?"startup":"working";
                     log("NPC WDP "+path+" state="+std::to_string(int(piece.state))+" hidden="+std::to_string(piece.hidden)+
-                        " source="+source);
+                        " source="+source+" face="+std::to_string(piece.look.face)+" hair="+std::to_string(piece.look.hair));
                 }
             }catch(...){
                 // Never publish partial files or turn a temporary read failure
@@ -508,6 +593,7 @@ HunterProfile resolveProfile(const std::string& path,const std::string& preset,
         std::memcpy(bytes.data()+begin,names.data(),names.size());
         std::memcpy(bytes.data()+table,rows.data(),rows.size());
         auto g=geometry(bytes);result.stamp=g.stamp;
+        if(!profile.listed()){result.state=VariantState::Unlisted;return result;}
         if(!profile.matches(g)){result.state=VariantState::Mismatch;return result;}
         result.state=VariantState::Matched;
         result.meshes.reserve(g.meshes.size());

@@ -1,6 +1,7 @@
 #pragma once
 #include "Wardrobe.h"
 #include "PanelArt.h"
+#include "LinkInspect.h"
 
 namespace wm::wardrobe {
 using namespace art;
@@ -13,7 +14,7 @@ inline Box popupSelector(){return {targetBox.x,targetBox.y,302,targetBox.h};}
 constexpr Box restore{18,443,312,42}, backSet{18,443,150,42}, followOnly{179,443,151,42};
 constexpr Box track{518,gridY,13,gridH};
 inline Box tabBox(int n,bool npc) {
-    float width=(leftW-40)/(npc?4.f:3.f);
+    float width=(leftW-40)/(npc?5.f:4.f);
     return {20+width*n,163,width-3,36};
 }
 inline Box gender(int male) {return {351.f+90*male,116,86,37};}
@@ -21,7 +22,7 @@ inline Box search(bool npc) {return {20,116,npc?320.f:507.f,37};}
 inline Box sourceRow(int at) {return {18,gridY+rowH*at,497,rowH};}
 inline Box iconBox(int at,int i) {return {slotsX+i*colW+7,gridY+rowH*at+5,43,43};}
 inline Box currentRow(int i) {return {18,70.f+55*i,312,55};}
-enum class Hit { None, Close, Source, Clear, Search, Gender, Category, Track, Slot, ResetSet, Reset, Inherit, Native, Copy, Switch, HandlerMode };
+enum class Hit { None, Close, Source, Clear, Search, Gender, Category, Track, Slot, ResetSet, Reset, Inherit, Native, Copy, Switch, HandlerMode, Link, NextInstance };
 inline Hit modeHit(int a){return a==0?Hit::Inherit:a==1?Hit::Native:Hit::Copy;}
 inline int modeValue(int a){return a==0?inheritPeer:a==1?-1:copyLocal;}
 inline Box peerRow(int i){return {18,92.f+92*i,312,91};}
@@ -55,11 +56,18 @@ inline Cursor handlerHit(Box zone,const Wearing& worn,float x,float y){
     if(worn.mixed() && handlerReset(zone,true,2).has(x,y))return {Hit::ResetSet};
     return {};
 }
+inline Box linkButton(float,float,float,float);
+inline Box nextInstanceBox(Box);
+constexpr Box popupLink{18,62,312,432};
 struct View {
     Target target{"self",L"本地猎人"};
     NpcStatus state{};
     Tab tab{};
-    bool male{},filtering{};
+    bool male{},filtering{},showLink{};
+    unsigned instance{},instances{},diffBits{},fileBits{};
+    Subject subject;
+    std::shared_ptr<const Reading> reading;
+    std::array<Extension,5> extensions{};
     std::vector<Row> rows;
     int first{},pageSize{visibleRows};
     Cursor cursor;
@@ -79,6 +87,11 @@ struct View {
         const bool npc=target.npc();
         if(x>=right) {
             x-=right;
+            if(!target.group() && linkButton(18,10,312,40).has(x,y))return {Hit::Link};
+            if(showLink){
+                if(instances>1 && nextInstanceBox(popupLink).has(x,y))return {Hit::NextInstance};
+                return {};
+            }
             if(peers()){
                 bool single=target.personal();
                 for(int i=-1;i<5;i++){
@@ -110,7 +123,7 @@ struct View {
         auto box=search(npc);
         if(box.has(x,y)) return {filtering && x>box.x+box.w-33?Hit::Clear:Hit::Search};
         if(npc) for(int i=0;i<2;i++) if(gender(i).has(x,y)) return {Hit::Gender,i};
-        for(int i=0;i<(npc?4:3);i++) if(tabBox(i,npc).has(x,y)) return {Hit::Category,i};
+        for(int i=0;i<(npc?5:4);i++) if(tabBox(i,npc).has(x,y)) return {Hit::Category,i};
         if(maxFirst() && track.has(x,y)) return {Hit::Track};
         for(int i=first;i<end();i++) if(sourceRow(i-first).has(x,y)) {
             if(rows[i].suit) for(int j=0;j<5;j++)
@@ -120,6 +133,7 @@ struct View {
         return {};
     }
 };
+#include "LinkView.inl"
 inline void button(Brushwork& p,Box b,std::wstring_view label,bool hover,bool selected=false,bool enabled=true) {
     if(p.light){p.control(b,label,17,selected,hover,enabled);return;}
     if(hover && enabled) p.glow(b);
@@ -214,6 +228,8 @@ inline void paintHandlerActions(Brushwork& p,const View& v,const Wearing& worn,B
 }
 inline std::wstring hoverHint(const View& v,const Wearing& worn) {
     auto [kind,n,i]=v.cursor;
+    if(kind==Hit::Link)return v.showLink?L"返回当前外观与部位操作":L"查看实际装配、形态键与物理资源";
+    if(kind==Hit::NextInstance)return L"查看同编号的下一位角色";
     if(kind==Hit::HandlerMode)return n?L"按原生衣装分别设置，保留统一搭配":L"所有衣装共用一套，保留分衣装设置";
     if(v.target.separate()){
         if(kind==Hit::Inherit)return L"清除此衣装的设置，重新沿用统一搭配";
@@ -231,7 +247,16 @@ inline std::wstring hoverHint(const View& v,const Wearing& worn) {
         auto& row=v.rows[n];
         if(!row.allows(i)) return i<0?L"此系列不齐全，请选可用部位":L"此系列没有"+std::wstring(partNames[i]);
         if(i>=0 && v.target.npc() && (!worn.base || !worn.base->suit)) return L"先点系列名换上整套，再选单件";
-        if(!row.suit) return L"换上独立模型";
+        if(!row.suit) return row.keyed?L"独立模型带形态键":L"换上独立模型";
+        if(i<0 && row.keyed){
+            std::wstring text=L"形态键";
+            for(int k=0;k<5;k++)if(row.keyed&(1u<<k))text+=L"  "+std::wstring(partNames[k]);
+            return text+L"  ·  点系列换整套";
+        }
+        if(i>=0 && !worn.on(row,i)){
+            if(row.keyed&(1u<<i))return std::wstring(partNames[i])+L"带形态键  ·  点击替换";
+            if(keyed(v.extensions[i]) && !worn.editingOther)return L"换掉"+std::wstring(partNames[i])+L"会移除原部位形态键";
+        }
         if(i<0) return L"整套替换　"+shortName(*row.suit);
         auto part=std::wstring(partNames[i]);
         if(worn.on(row,i)) {
@@ -250,6 +275,7 @@ inline std::wstring hoverHint(const View& v,const Wearing& worn) {
     }
     if(kind==Hit::ResetSet) return L"取消混搭，保留基础套装";
     if(kind==Hit::Reset) return L"取消此目标的换装，恢复跟随游戏";
+    if(v.tab==Tab::Keys)return L"「键」标出带形态键的部位";
     if(v.tab==Tab::Singles) return L"独立模型只能整体替换";
     return L"点系列名换整套，点部位图标换单件";
 }
@@ -275,8 +301,8 @@ inline void paintLeft(Brushwork& p,const View& v,const Wearing& worn) {
     if(npc) for(int i=0;i<2;i++)
         button(p,gender(i),i?L"男装":L"女装",v.cursor==Cursor{Hit::Gender,i},v.male==bool(i),
                v.tab!=Tab::Singles);
-    const wchar_t* names[]={L"全部",L"已安装",L"差分预设",L"独立模型"};
-    for(int i=0;i<(npc?4:3);i++) {
+    const wchar_t* names[]={L"全部",L"已安装",L"差分预设",L"形态键",L"独立模型"};
+    for(int i=0;i<(npc?5:4);i++) {
         auto b=tabBox(i,npc);
         bool on=i==int(v.tab),over=v.cursor==Cursor{Hit::Category,i};
         if(p.light){p.tab(b,names[i],on,over,16.5f);continue;}
@@ -301,7 +327,8 @@ inline void paintLeft(Brushwork& p,const View& v,const Wearing& worn) {
         if(!r.suit) {
             p.name({29,b.y,411,rowH},r.title,17,p.colors.title);
             if(worn.on(r,-1)) p.equipped(493,b.y+26);
-            if(r.preset) p.text({430,b.y,50,rowH},L"差分",14,p.colors.accent,Right);
+            if(r.keyed)keyMark(p,{402,b.y+5,38,38});
+            if(r.preset) p.text({440,b.y,40,rowH},L"差分",14,p.colors.accent,Right);
             continue;
         }
         p.name({22,b.y+1,205,29},r.title,17.5f,p.colors.title);
@@ -311,6 +338,7 @@ inline void paintLeft(Brushwork& p,const View& v,const Wearing& worn) {
         for(int i=0;i<5;i++) {
             auto cell=iconBox(at,i);
             p.icon(cell,i,focus && v.cursor.slot==i,worn.on(r,i),!r.allows(i));
+            if(r.keyed&(1u<<i))keyMark(p,cell);
             if(r.installed!=31 && (r.installed&(1u<<i))) p.jewel(cell.x+4,cell.y+4,3.8f,p.colors.accent,p.colors.page);
         }
     }
@@ -341,8 +369,9 @@ inline void paintRight(Brushwork& p,const View& v,const Wearing& worn) {
     p.heading({52,8,183,45},v.target.separate()?L"衣装设置":L"当前外观",21.5f,p.colors.accent);
     auto npc=v.target.npc();
     bool here=npc && !v.state.body.empty();
-    p.text({195,8,126,45},npc?(v.state.preview?L"试衣预览":worn.editingOther?L"未穿戴":here?L"在场":L"未在场"):v.target.key=="self"?L"本地猎人":L"队友猎人",
-        16,here?p.colors.positive:p.colors.secondary,Right);
+    std::wstring stamp=npc?(v.state.preview?L"试衣":worn.editingOther?L"未穿戴":here?L"在场":L"未在场"):L"本地";
+    linkControl(p,linkButton(18,10,312,40),v.showLink?L"‹  返回外观":stamp+L" · 联动详情 ›",v.cursor.hit==Hit::Link);
+    if(v.showLink){linkPage(p,v,popupLink);return;}
     bool single=worn.base && !worn.base->suit;
     if(single) {
         p.emblem(rightW/2,141);
@@ -361,6 +390,7 @@ inline void paintRight(Brushwork& p,const View& v,const Wearing& worn) {
             p.fill({b.x,b.y+3,3,b.h-6},p.tone(p.colors.positive,blue));
         }
         p.icon({26,b.y+8,39,39},i,false,false);
+        if(!worn.editingOther && keyed(v.extensions[i]))keyMark(p,{26,b.y+8,39,39});
         p.text({76,b.y,57,b.h},partNames[i],16.5f,p.colors.text);
         if(suit) {
             p.name({117,b.y+2,undo?173.f:205.f,29},shortName(*suit),17.5f,p.colors.title);
@@ -387,7 +417,7 @@ inline void paintRight(Brushwork& p,const View& v,const Wearing& worn) {
             else if(h.loading || h.pending)status=L"正在核对实际装配的模型";
             else if(h.unsupported)status=L"缺少对应性别的部件，已保留原装";
             else {
-                status=L"预设匹配 "+std::to_wstring(std::popcount(h.matched))+L" 件";
+                status=diffSummary(v,std::popcount(h.matched));
                 if(h.expected)status+=L"  ·  隐藏核验 "+std::to_wstring(std::popcount(h.verified))+
                     L"/"+std::to_wstring(std::popcount(h.expected))+L" 件";
             }

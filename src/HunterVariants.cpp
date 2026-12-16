@@ -1,6 +1,7 @@
 #include "HunterVariants.h"
 #include "NpcVariants.h"
 #include "NpcLive.h"
+#include "WorldDiffParts.h"
 #include "safetyhook.hpp"
 #include <fstream>
 #include <thread>
@@ -29,11 +30,14 @@ struct Request {
 struct Hits {
     std::atomic<Clock> tested{},effective{},alreadyOff{},shown{};
     std::atomic<unsigned> checks{},suppressed{};
-    // Allocate off the render path and only for assets with hidden rules.
+    // Only the game thread reads the returned vector. The renderer sees a
+    // short lease and keeps WorldDiff's upstream result throughout a fade.
+    std::atomic<Clock> delegatedUntil{};
+    parts::Mask target;
     // Evidence is per unit, appearance, profile revision and requested mesh.
     std::unique_ptr<std::atomic<Clock>[]> lastOff;
     explicit Hits(const HunterProfile& p){
-        if(p.hidden)lastOff=std::make_unique<std::atomic<Clock>[]>(p.meshes.size());
+        if(p.state==VariantState::Matched)lastOff=std::make_unique<std::atomic<Clock>[]>(p.meshes.size());
     }
 };
 struct Binding {
@@ -43,6 +47,8 @@ struct Binding {
     ProfilePtr profile;
     std::shared_ptr<Hits> hits;
     bool addFilter{};
+    uint64_t serial{};
+    std::shared_ptr<const parts::Mask> baseline;
 };
 struct Table {
     std::vector<Binding> items;
@@ -105,7 +111,7 @@ bool validateQuery(const Binding& binding,Addr query,unsigned* index) {
     } __except(EXCEPTION_EXECUTE_HANDLER){return false;}
 }
 bool filter(const Table& t,Addr unit,Addr query,bool visible,Clock now) {
-    if(now-t.built>1500 || (t.online && !running(header.load(std::memory_order_acquire))))return visible;
+    if((now>t.built && now-t.built>1500) || (t.online && !running(header.load(std::memory_order_acquire))))return visible;
     auto b=t.find(unit);
     if(!b || !b->profile || b->profile->state!=VariantState::Matched ||
        b->profile->meshes.size()!=b->source.piece.count)return visible;
@@ -115,12 +121,13 @@ bool filter(const Table& t,Addr unit,Addr query,bool visible,Clock now) {
     hits.tested.store(now,std::memory_order_relaxed);
     hits.checks.fetch_add(1,std::memory_order_relaxed);
     bool hide=b->profile->meshes[index].hide;
-    if(hide)hits.lastOff[index].store(!visible || b->addFilter?now:0,std::memory_order_relaxed);
+    const bool filterHere=b->addFilter && now>=hits.delegatedUntil.load(std::memory_order_relaxed);
+    hits.lastOff[index].store(!visible || (hide && filterHere)?now:0,std::memory_order_relaxed);
     if(!visible){
         if(hide)hits.alreadyOff.store(now,std::memory_order_relaxed);
         return false;
     }
-    if(!hide || !b->addFilter) {
+    if(!hide || !filterHere) {
         hits.shown.store(now,std::memory_order_relaxed);
         return true;
     }
@@ -239,17 +246,18 @@ bool identify(const Candidate& c,Asset& a) {
     return copyMemory(p.resource+0x400,&a.names,sizeof(a.names)) && a.names &&
         copyMemory(p.resource+0xe4,&a.materials,sizeof(a.materials)) && a.materials && a.materials<=65535;
 }
-ProfilePtr snapshotProfile(const Candidate& c,const Asset& a,const std::string& text) {
+ProfilePtr snapshotProfile(const Candidate& c,const Asset& a,const std::string& text,bool startup) {
     std::vector<unsigned char> names(a.materials*128),mesh(a.count*80);
     if(!copyMemory(a.names,names.data(),names.size()) || !copyMemory(a.rows,mesh.data(),mesh.size()))return {};
     Asset after;
     if(!identify(c,after) || a!=after)return {};
-    return std::make_shared<const HunterProfile>(resolveProfile(a.path,text,names,mesh,startupProfile(a.path.substr(11,10))));
+    return std::make_shared<const HunterProfile>(resolveProfile(a.path,text,names,mesh,startup));
 }
 struct File {
     fs::file_time_type modified{};
     uintmax_t size{};
-    Clock checked{},seen{};
+    Clock checked{},seen{},missing{};
+    bool startup{};
     std::string text;
     uint64_t revision{};
 };
@@ -258,13 +266,24 @@ bool readPreset(const fs::path& path,File& f,Clock now) {
     std::error_code ec;
     auto stamp=fs::last_write_time(path,ec);
     auto size=ec?0:fs::file_size(path,ec);
-    if(ec || !size || size>8*1024*1024){f.text.clear();return false;}
+    if(ec || !size || size>8*1024*1024){
+        if(!f.missing)f.missing=now;
+        if(now-f.missing<250 && !f.text.empty())return true;
+        f.text.clear();return false;
+    }
+    f.missing=0;
     if(f.modified==stamp && f.size==size && !f.text.empty() && now-f.checked<3000)return true;
     std::ifstream input(path,std::ios::binary);
     std::string next(static_cast<size_t>(size),'\0');
     if(!input.read(next.data(),size) || fs::last_write_time(path,ec)!=stamp || ec ||
-        fs::file_size(path,ec)!=size || ec)return false;
-    if(next!=f.text){f.text=std::move(next);++f.revision;}
+        fs::file_size(path,ec)!=size || ec)return !f.text.empty();
+    const bool startup=startupProfile(path.stem().string());
+    if(fs::last_write_time(path,ec)!=stamp || ec)return !f.text.empty();
+    // The default is applied only to the version seen at process startup.
+    // Saving the same working bytes again can change that decision.
+    if(next!=f.text || startup!=f.startup){
+        f.text=std::move(next);f.startup=startup;++f.revision;
+    }
     f.checked=now;f.modified=stamp;f.size=size;
     return true;
 }
@@ -290,8 +309,12 @@ struct Reader {
             if(!identify(c,asset))continue;
             auto& found=cache[asset];found.seen=now;
             if(!found.value || found.revision!=file.revision || now-found.checked>2000){
-                auto value=snapshotProfile(c,asset,file.text);
+                auto value=snapshotProfile(c,asset,file.text,file.startup);
                 if(!value){found={};continue;}
+                // Hold the last good result only for the same verified asset.
+                // Retry on the next file revision or periodic geometry check.
+                if(value->state==VariantState::Error && found.value &&
+                   found.value->state==VariantState::Matched)value=found.value;
                 if(!found.value || found.revision!=file.revision || value->stamp!=found.value->stamp ||
                    value->state!=found.value->state) {
                     if(emitLog)log("Hunter WDP "+asset.path+" state="+std::to_string(int(value->state))+
@@ -301,9 +324,6 @@ struct Reader {
                 found.revision=file.revision;found.checked=now;
             }
             Binding b{c,asset.names,asset.materials,found.value,{},!online || c.gap};
-            if(auto prior=last?last->find(c.piece.unit):nullptr;prior && prior->source.same(c) &&
-               prior->profile==found.value && prior->addFilter==b.addFilter)b.hits=prior->hits;
-            if(!b.hits)b.hits=std::make_shared<Hits>(*b.profile);
             next->items.push_back(std::move(b));
         }
         // If WorldDiff could not admit a whole remote scope, only the
@@ -312,6 +332,27 @@ struct Reader {
             for(auto& other:next->items)if(other.source.seat==b.source.seat && other.source.part!=0 &&
                 !std::strncmp(b.source.piece.path+11,other.source.piece.path+11,10) &&
                 other.profile->state!=VariantState::Matched){b.addFilter=true;break;}
+        }
+        for(auto& b:next->items){
+            const auto& c=b.source;
+            const auto* prior=last?last->find(c.piece.unit):nullptr;
+            if(prior && prior->source.same(c) && prior->names==b.names && prior->materials==b.materials &&
+               prior->profile->stamp==b.profile->stamp){
+                b.serial=prior->serial;
+                if(prior->profile==b.profile && prior->addFilter==b.addFilter){
+                    b.hits=prior->hits;b.baseline=prior->baseline;
+                }else if(prior->hits && b.addFilter && prior->addFilter){
+                    b.hits=std::make_shared<Hits>(*b.profile);
+                    b.hits->delegatedUntil.store(prior->hits->delegatedUntil.load());
+                }
+            }else b.serial=parts::nextSerial();
+            if(!b.hits)b.hits=std::make_shared<Hits>(*b.profile);
+            if(!b.baseline && b.addFilter && b.profile->state==VariantState::Matched){
+                auto mask=std::make_shared<parts::Mask>();
+                mask->reserve(b.profile->meshes.size());
+                for(auto& m:b.profile->meshes)mask->push_back(m.hide);
+                b.baseline=std::move(mask);
+            }
         }
         std::sort(next->items.begin(),next->items.end(),[](auto& a,auto& b){return a.source.piece.unit<b.source.piece.unit;});
         for(auto& b:next->items)if(b.profile->state==VariantState::Matched)next->bucket|=bucket(b.source.piece.unit);
@@ -349,7 +390,7 @@ void worker() {
                 if(!cache.files.empty() || !cache.cache.empty())cache={};
             }
         } catch(const std::exception&){publish({});}
-        Sleep(160);
+        Sleep(requested.load() && parts::connected.load()?80:160);
     }
 }
 bool readsFace(const Observation& r) {
@@ -370,10 +411,11 @@ bool needsSupplement(const Observation& self,const Observation& target,int part)
     return common && partial;
 }
 void feedback(const Table* table,const Candidate& c,HunterView& v,Clock now) {
-    if(!table || now-table->built>1500 || (table->online && !running(header.load())))return;
+    if(!table || (now>table->built && now-table->built>1500) || (table->online && !running(header.load())))return;
     auto b=table->find(c.piece.unit);if(!b || !b->source.same(c))return;
     unsigned bit=1u<<c.part;
     v.preset|=bit;
+    if(b->profile->state==VariantState::Unlisted){v.unlisted|=bit;return;}
     if(b->profile->state!=VariantState::Matched){v.invalid|=bit;return;}
     v.matched|=bit;
     auto recent=[now](const std::atomic<Clock>& stamp){
@@ -382,25 +424,35 @@ void feedback(const Table* table,const Candidate& c,HunterView& v,Clock now) {
     };
     if(recent(b->hits->tested))v.queried|=bit;
     if(recent(b->hits->effective))v.hidden|=bit;
-    if(!b->profile->hidden)return;
+    const auto& live=b->hits->target;
+    auto useLive=live.size()==b->profile->meshes.size() && now<b->hits->delegatedUntil.load();
+    if(!useLive && !b->profile->hidden)return;
+    unsigned count=0,expected=0;
+    for(size_t i=0;i<b->profile->meshes.size();i++){
+        if(!(useLive?bool(live[i]):b->profile->meshes[i].hide))continue;
+        ++expected;
+        if(recent(b->hits->lastOff[i]))++count;
+    }
+    if(!expected)return;
     v.expected|=bit;
-    unsigned count=0;
-    for(size_t i=0;i<b->profile->meshes.size();i++)
-        if(b->profile->meshes[i].hide && recent(b->hits->lastOff[i]))++count;
-    if(count==b->profile->hidden)v.verified|=bit;
+    if(count==expected)v.verified|=bit;
     else if(count)v.partial|=bit;
 }
 Request gather(Addr base,const std::array<Observation,16>& observed,RosterView& views,Clock now,const Table* table) {
     Request out;out.base=base;
     for(int k=0;k<16;k++){
         auto& v=views.rows[k];auto& actor=observed[k];
-        v.preset=v.matched=v.queried=v.hidden=v.invalid=v.expected=v.partial=v.verified=0;
+        v.preset=v.matched=v.queried=v.hidden=v.invalid=v.unlisted=v.expected=v.partial=v.verified=0;
         unsigned mask=0;
         if(views.self>=0 && v.generation && !v.unreadable && !v.loading &&
            actor.presence==Presence::Present && observed[views.self].presence==Presence::Present) {
             for(int i=0;i<5;i++) {
                 unsigned bit=1u<<i;
-                if(v.policy[i]==-1 || !(v.finished&v.ready&bit) || !actor.parts[i].ready)continue;
+                // WorldDiff's legacy head slot can be the face, even for an
+                // unmodified hunter. With the V1 renderer register the verified
+                // helmet independently. This grants no ownership over equipment.
+                const bool nativeHead=i==0 && parts::connected.load() && readsFace(actor);
+                if((v.policy[i]==-1 && !nativeHead) || !(v.finished&v.ready&bit) || !actor.parts[i].ready)continue;
                 bool unique=true;
                 for(int j=0;j<16 && unique;j++)if(j!=k && observed[j].presence==Presence::Present)
                     for(auto& p:observed[j].parts)if(p.unit==actor.parts[i].unit){unique=false;break;}
@@ -418,6 +470,20 @@ Request gather(Addr base,const std::array<Observation,16>& observed,RosterView& 
     }
     return out;
 }
+}
+void appendParts(parts::Batch& batch,ULONGLONG now){
+    auto t=published.load(std::memory_order_acquire);
+    if(!batch.api || !t || !t->online || (now>t->built && now-t->built>1500) || !running(header.load()))return;
+    for(auto& b:t->items){
+        auto& c=b.source;
+        if(!b.addFilter || !b.baseline || !validSource(c))continue;
+        auto e=batch.add(c.owner.actor,c.piece.unit,c.piece.resource,b.serial,unsigned(c.part),
+                         c.owner.local()?parts::Self:parts::Peer,c.piece.path,b.profile->stamp,b.baseline);
+        if(e && batch.target(*e)){
+            b.hits->target=batch.result;
+            b.hits->delegatedUntil.store(now+350,std::memory_order_release);
+        }
+    }
 }
 void updateVariants(Addr base,const std::array<Observation,16>& observed,RosterView& views) {
     // Also observe a fully native local outfit. It may have no hunter

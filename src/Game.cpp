@@ -55,6 +55,32 @@ bool hook(SafetyHookInline& dst,uintptr_t off,void* detour) {
     return dst.enable().has_value();
 }
 }
+static bool validCtc(uintptr_t unit,uintptr_t offset) noexcept {
+    __try {
+        auto p=field<uintptr_t>(unit,offset);
+        return p && field<unsigned>(p,0xb0)==0x435443 && field<unsigned>(p,0xbc)>0 &&
+            field<unsigned>(p,0xbc)<=16384 && field<uintptr_t>(p,0x100);
+    } __except(EXCEPTION_EXECUTE_HANDLER) {return false;}
+}
+void mesh::collectHunters(mesh::Groups& groups) {
+    if(!hunterReady || !npcReady || !schedule.scene.base || !hunter::sceneCurrent(schedule.scene))return;
+    for(unsigned i=0;i<schedule.capture.size();++i){
+        auto& o=schedule.capture[i];auto& a=schedule.entries[i];
+        if(!a.generation || !a.view.generation || a.owner!=o.owner || o.presence!=hunter::Presence::Present ||
+           o.busy || !hunter::ownerCurrent(o.owner) || hunter::workBusy(o.owner))continue;
+        for(unsigned n=0;n<5;n++){
+            auto& p=o.parts[n];
+            if(!p.ready || !hunter::partCurrent(o.owner,n,p))continue;
+            // Keep an unready holder visible to the drain logic. Never use
+            // that observation to issue equipment or confirm a repair.
+            mesh::Holder h{o.owner.local()?mesh::Kind::Self:mesh::Kind::Peer,n,a.generation,
+                o.owner.actor,p.unit,p.pose,p.chain,o.owner,p.id,p.equip,p.layer,a.view.policy[n]};
+            mesh::add(groups,p.path,p.resource,h);
+            if(!(a.view.ready&(1u<<n)) || !(a.view.finished&(1u<<n)) ||
+               (!o.owner.local() && !o.owner.token))groups[p.resource].path.clear();
+        }
+    }
+}
 void flushHunterLog() {hunter::flushSummary();}
 void updateLoadedPeers() {
     if(!hunterReady || scanning.test_and_set(std::memory_order_acquire))return;
@@ -73,6 +99,21 @@ void updateLoadedPeers() {
     auto views=schedule.poll(base,*config,batch);
     managed.store(schedule.managed,std::memory_order_relaxed);
     hunter::updateVariants(base,schedule.capture,views);
+    if(panelShown.load(std::memory_order_relaxed)){
+        for(int i=0;i<16;i++){
+            const auto& o=schedule.capture[i];auto& h=views.rows[i];
+            if(!h.generation || h.unreadable || h.loading || o.presence!=hunter::Presence::Present ||
+                o.busy || !hunter::ownerCurrent(o.owner) || h.local!=o.owner.local())continue;
+            auto& who=h.subject;
+            who.actor=o.owner.actor;who.record=o.owner.record;who.token=o.owner.token;
+            who.generation=h.generation;who.seat=i;who.remote=!h.local;
+            for(int n=0;n<5;n++){
+                const auto& p=o.parts[n];
+                if(p.ready && hunter::partCurrent(o.owner,n,p))
+                    who.pieces[n]={p.unit,p.resource,p.path,validCtc(n==1?o.owner.actor:p.unit,n==1?0xe8a8:0x748)};
+            }
+        }
+    }
     publishHunters(views);
 }
 void install() {

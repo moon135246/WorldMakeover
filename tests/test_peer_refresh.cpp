@@ -4,6 +4,70 @@
 #include <cmath>
 using namespace fixture;
 namespace {
+void meshRecovery(Game& g){
+    auto begin=[&](int k,unsigned slot){
+        auto& o=g.scheduler.capture[k];
+        auto& p=o.parts[slot];auto& a=g.scheduler.entries[k];
+        mesh::Holder h{k==g.me?mesh::Kind::Self:mesh::Kind::Peer,slot,a.generation,o.owner.actor,
+            p.unit,p.pose,p.chain,o.owner,p.id,p.equip,p.layer,a.view.policy[slot]};
+        mesh::recovery()={{p.path,p.resource,{h}},2,g.now,g.now};
+        rescanHunters=true;
+    };
+    for(unsigned i=0;i<5;++i)for(int k:{g.me,15}){
+        g.reset();g.join(15,wolf);g.stable();
+        auto before=g.players[k].getIds();
+        begin(k,i);g.run(260);
+        auto expected=before;expected[i]=2;
+        check(g.players[k].getIds()==expected,"mesh detour only one part");
+        g.run(1300);
+        check(g.players[k].getIds()==before&&g.clean()&&g.calls.size()==2,"mesh exact native restore");
+        mesh::recovery()={};
+    }
+    passed("mesh recovery local and peer native 5/5");
+    g.reset();auto& p=g.join(15,wolf,'f',false);g.stable();g.request(bath);g.run(500);
+    begin(15,3);g.run(180);check(p.getIds()[3]==2,"mesh held lease temporary piece");
+    g.run(1200);check(p.getIds()==bath,"mesh existing peer override restored");
+    g.request(follow);g.run(1200);check(p.getIds()==wolf&&g.clean(),"mesh did not replace original by temporary id");
+    g.reset();g.join(15,wolf);g.stable();begin(15,2);g.run(170);g.leave(15);g.run(120);
+    g.join(15,all(508),'f',true,123);g.run(1500);
+    check(p.getIds()==all(508)&&g.clean(),"mesh reused seat never receives old recovery");
+    g.reset();g.join(15,wolf);g.stable();begin(15,1);g.run(140);g.edit(15,bath);g.run(1500);
+    check(p.getIds()==bath,"a new rule wins during mesh recovery");
+    g.edit(15,inheritAll);g.run(1100);check(p.getIds()==wolf&&g.clean(),"native retained under new rule");
+    g.reset();g.join(15,wolf);g.stable();begin(15,4);g.run(165);p.set(4,508);p.layered({-1,-1,-1,-1,508});g.run(1400);
+    check(p.getIds()[4]==508&&g.clean(),"native equip wins during recovery");
+    g.reset();g.join(15,wolf);g.stable();g.request(all(copyLocal));g.run(520);
+    begin(g.me,1);g.run(1150);
+    check(p.getIds()==bath && g.players[g.me].getIds()==bath,"copy-local recovery");
+    for(auto& c:g.calls)check(c.seat!=15||c.id!=2,"temporary piece not copied");
+    passed("mesh existing lease, missing fields, departure, override, native change, local following");
+    g.reset();
+    for(int k=0;k<16;++k)if(k!=g.me)g.join(k,bath);
+    g.stable();
+    for(unsigned slot=0;slot<5;++slot) {
+        // Models in this synthetic roster have distinct addresses by default.
+        // Share one actual model pointer for the confirmed repair group.
+        Model sharedModel;
+        sharedModel.path(armorPath(armorId(int(slot),512)->model,int(slot),'f'));
+        auto key=address(sharedModel.table);
+        for(int k=0;k<16;++k)put(g.players[k].unit(slot),0x2a0,key);
+        g.stable();g.run(400);
+        mesh::Group shared;
+        for(int k=0;k<16;++k){
+            begin(k,slot);
+            auto& m=mesh::recovery().group;
+            shared.model=key;shared.path=m.path;shared.holders.push_back(m.holders.front());
+        }
+        auto start=g.calls.size();mesh::recovery().group=shared;
+        g.run(260);
+        for(int k=0;k<16;++k)check(g.players[k].getIds()[slot]==2,"full roster releases shared piece slot="+std::to_string(slot)+" k="+std::to_string(k)+" calls="+std::to_string(g.calls.size()-start));
+        g.run(1400);
+        for(int k=0;k<16;++k)check(g.players[k].getIds()==bath,"full roster restores exact ids");
+        check(g.calls.size()==start+32 && g.clean() && g.peak<=maxBatch,"one detour and return each; batch budget");
+    }
+    mesh::recovery()={};
+    passed("shared recovery sixteen hunters, all five slots, native budget and ownership");
+}
 void recovery(Game& g) {
     g.reset();auto& p=g.join(15,all(508),'f',false);g.stable();
     g.request(bath);g.run(100);
@@ -279,7 +343,7 @@ int wmain(int argc,wchar_t** argv) {
     try{
         if(argc!=2 || !fs::path(argv[1]).is_absolute())return 2;
         settingsDir=argv[1];Game game;
-        recovery(game);delayed(game);splitSex(game);loading(game);lifecycle(game);personal(game);pressure(game);slowPressure(game);timed(game);mixedLobby(game);
+        meshRecovery(game);recovery(game);delayed(game);splitSex(game);loading(game);lifecycle(game);personal(game);pressure(game);slowPressure(game);timed(game);mixedLobby(game);
         return 0;
     } catch(const std::exception& e){std::cerr<<"FAIL "<<e.what()<<'\n';return 1;}
 }

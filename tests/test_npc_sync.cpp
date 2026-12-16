@@ -10,10 +10,72 @@ static void check(bool ok,const char* label) {
     if(!ok)throw std::runtime_error(label);
     std::cout<<"PASS "<<label<<"\n";
 }
+// Numbered meshes share a material library with unused face and hair entries.
+// Verify the exact bindings, including after an in-place WDP mask change.
+static void testMaterialLookup(const fs::path& root){
+    const std::string base=R"(pl\f_equip\pl012_0001\wst\mod\f_wst012_0001)";
+    const auto mod=root/(base+".mod3"),mrl=root/(base+".mrl3");
+    fs::create_directories(mod.parent_path());
+    constexpr size_t table=320,rows=table+3*128;
+    Bytes raw(rows+3*80);
+    auto put=[](Bytes& b,size_t k,auto val){memcpy(b.data()+k,&val,sizeof(val));};
+    memcpy(raw.data(),"MOD",3);put(raw,4,uint16_t(237));put(raw,8,uint16_t(3));put(raw,10,uint16_t(3));
+    put(raw,64,uint64_t(table));put(raw,72,uint64_t(rows));
+    constexpr size_t tex=40,mat=tex+3*272,refs=mat+3*56;
+    Bytes m(refs+3*32);
+    memcpy(m.data(),"MRL",3);put(m,4,12u);put(m,16,3u);put(m,20,3u);
+    put(m,24,uint64_t(tex));put(m,32,uint64_t(mat));
+    const std::string textures[]={R"(mod\face\cloth)",R"(mod\texture\HAIR_BM)",R"(mod\texture\Face.tex)"};
+    for(unsigned i=0;i<3;++i){
+        auto name="FX__"+std::to_string(i);
+        memcpy(raw.data()+table+128*i,name.data(),name.size());
+        auto k=rows+i*80;
+        put(raw,k+2,uint16_t(1500));put(raw,k+6,uint16_t(i));put(raw,k+32,3600u);
+        memcpy(m.data()+tex+i*272+16,textures[i].data(),textures[i].size());
+        auto material=mat+56*(2-i),binding=refs+i*32;
+        put(m,material+4,nameHash(name));put(m,material+16,32u);
+        put(m,material+22,uint16_t(4));put(m,material+48,uint64_t(binding));
+        put(m,binding,0xc2u);put(m,binding+4,0x52ad9000u);put(m,binding+8,i+1);
+        put(m,binding+16,0xc2u);put(m,binding+20,0xe0cc0000u);put(m,binding+24,3u);
+    }
+    auto g=geometry(raw);
+    auto info=inspectGeometry(raw,g,parseMaterialHints(m));
+    auto onlyCloth=info.look(Mask{0,1,1}),onlyHair=info.look(Mask{1,0,1}),onlyFace=info.look(Mask{1,1,0});
+    check(!onlyCloth.face && !onlyCloth.hair && onlyHair.hair && !onlyHair.face &&
+          onlyFace.face && !onlyFace.hair && !info.look(Mask{1,1,1}).face,
+          "numbered materials resolve via active diffuse binding, independent of library and mesh order");
+    check(!textureHint("face_mask") && !textureHint("FacePaint") && !textureHint("hairpin") &&
+          !textureHint("myface") && !textureHint("folder/face/eyes") && !textureHint("face_NM"),
+          "ignore face paint, masks, accessories, directories and auxiliary textures");
+    for(unsigned ref:{0u,4u,~0u}){
+        auto invalid=m;put(invalid,refs+64+8,ref);
+        check(!inspectGeometry(raw,g,parseMaterialHints(invalid)).look({}).face,"reject invalid texture number");
+    }
+    auto other=m;put(other,refs+64,0xc1u);
+    check(!inspectGeometry(raw,g,parseMaterialHints(other)).look({}).face,"sampler records cannot identify faces");
+    other=m;put(other,mat+48,~uint64_t{});
+    check(!inspectGeometry(raw,g,parseMaterialHints(other)).look({}).face,"reject untrusted material offset");
+    other=m;put(other,mat+56+4,nameHash("FX__2"));
+    check(!inspectGeometry(raw,g,parseMaterialHints(other)).look({}).face,"ambiguous hash cannot suppress native face");
+    writeModel(mod,raw);writeModel(mrl,m);
+    Watcher watch;
+    watch.poll({base},1000,nullptr,{});
+    auto& piece=watch.watched.at(base).value;
+    check(piece.state==VariantState::Original && piece.look.face && piece.look.hair,"numbered face works without a preset");
+    auto bad=m;bad.resize(49);writeModel(mrl,bad);watch.poll({base},1200,nullptr,{});
+    check(!piece.look.face && !piece.look.hair,"truncated MRL falls back to original visibility");
+    writeModel(mrl,m);watch.poll({base},1400,nullptr,{});
+    check(piece.look.face && piece.look.hair,"material-only reload updates NPC coverage");
+    memset(raw.data()+table,0,128);memcpy(raw.data()+table,"Skin_Face",9);
+    writeModel(mod,raw);writeModel(mrl,bad);
+    check(readAppearance(mod,raw.size()).face,"named face still works with an unsupported MRL");
+    (void)npcVariantsChanged();
+}
 int wmain(int argc,wchar_t** argv)try{
     if(argc<2 || !fs::path(argv[1]).is_absolute() ||
         fs::path(argv[1]).wstring().find(L"WorldMakeover-Offline-")==std::wstring::npos)return 2;
     nativeRoot=fs::path(argv[1])/L"nativePC";
+    testMaterialLookup(nativeRoot);
     const std::string scope="pl105_0000",path=R"(pl\f_equip\pl105_0000\body\mod\f_body105_0000)";
     fs::path preset=nativeRoot/L"plugins/WorldDiff/Presets/pl105_0000.wdp",model=nativeRoot/(path+".mod3");
     fs::create_directories(preset.parent_path());fs::create_directories(model.parent_path());
@@ -42,6 +104,14 @@ int wmain(int argc,wchar_t** argv)try{
         return unsigned(p.hides(0,nameHash("hair"),0))+2u*p.hides(1,nameHash("hair"),0);
     };
     auto normal=profile(2,1);
+    {
+        Bytes names(raw.begin()+320,raw.begin()+448),rows(raw.begin()+448,raw.end());
+        auto head=R"(pl\f_equip\pl105_0000\helm\mod\f_helm105_0000)";
+        check(resolveProfile(head,normal,names,rows).state==VariantState::Unlisted,"no helmet in set");
+        check(resolveProfile(path,normal,names,rows).state==VariantState::Matched,"body in set");
+        rows[2]=71;
+        check(resolveProfile(path,normal,names,rows).state==VariantState::Mismatch,"body stamp mismatch");
+    }
     check(hides(normal,false)==2 && hides(normal,true)==1,"last choice B, restart A");
     check(hides(profile(2,1,true),true)==0,"empty default restores visibility");
     check(hides(profile(0,1),true)==2 && hides(profile(9,1),true)==2,"no default / stale ID falls back to working");
@@ -59,6 +129,24 @@ int wmain(int argc,wchar_t** argv)try{
     const auto saved=current.value.model;
     check(!saved.empty() && current.applied==Mask{1,0} && npcVariantsChanged(),"first NPC uses startup default");
     check(!npcVariantsChanged(),"one refresh per published change");
+    {
+        parts::connected=true;
+        Watcher integrated;
+        auto& mounted=integrated.watched[path];
+        auto sync=[&](ULONGLONG at){integrated.poll({path},at,nullptr,{});};
+        sync(1000);
+        check(mounted.value.model.empty() && mounted.value.geometry && mounted.value.geometry->stamp==geometry(raw).stamp &&
+              mounted.value.baseline && *mounted.value.baseline==Mask{1,0},"renderer gets full geometry and startup mask");
+        put(profile(2,1));sync(1200);
+        check(mounted.value.model.empty() && *mounted.value.baseline==Mask{0,1} && npcVariantsChanged(),
+              "same hidden count, different target, no remount");
+        put(profile(2,0));sync(1450);
+        check(mounted.value.model.empty() && *mounted.value.baseline==Mask{1,0} && npcVariantsChanged(),
+              "reverse mid-transition on the same resource");
+        parts::connected=false;sync(1700);
+        check(!mounted.value.baseline && mounted.value.model==saved && npcVariantsChanged(),"legacy provider restores private geometry");
+        put(normal);beginVariantSession();current.checked=0;poll(1020);npcVariantsChanged();
+    }
     auto live=std::make_unique<npcLive::Shared>();
     live->pid=GetCurrentProcessId();live->magic=0x34304457;live->version=104;live->capacity=8192;
     live->ready=1;live->enabled=1;live->rowCount=2;live->heartbeat=1000;

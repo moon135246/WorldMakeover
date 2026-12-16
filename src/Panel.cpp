@@ -94,9 +94,42 @@ struct Surface {
             notice(L"主题未保存，请重选后重试");
         }
         auto live=hunterViews.load();
-        if(!v.target.npc() && live!=lastSeen){lastSeen=std::move(live);repaint();}
+        if(!v.target.npc() && live!=lastSeen){
+            const auto* old=lastSeen?v.target.current(*lastSeen):nullptr;
+            const auto* current=live?v.target.current(*live):nullptr;
+            if((current?current->sex:0)!=(old?old->sex:0))fillRows(false);
+            lastSeen=live;repaint();
+        }
         auto state=v.target.npc()?npcStatus(v.target.key):NpcStatus{};
         if(v.state!=state) {v.state=std::move(state);repaint();}
+        Subject active;unsigned count=0,bits=0;
+        if(v.target.npc()){
+            for(auto& item:v.state.instances)if(!v.target.separate() || v.target.bodyKey()==item.body){
+                if(count==v.instance)active=item;
+                ++count;
+            }
+            if(count && v.instance>=count){v.instance=0;
+                for(auto& item:v.state.instances)if(!v.target.separate() || v.target.bodyKey()==item.body){active=item;break;}
+            }
+            bits=active.matched;
+        }else if(auto* h=live?v.target.current(*live):nullptr){
+            active=h->subject;bits=h->matched;active.invalid=h->invalid;active.unlisted=h->unlisted;
+        }
+        std::array<Extension,5> caps{};
+        if(data)for(int i=0;i<5;i++)caps[i]=extensionOf(data->catalog.shapes,active.pieces[i].path);
+        const unsigned files=data?data->catalog.presetFiles(active):0;
+        if(v.subject!=active || v.extensions!=caps || v.diffBits!=bits || v.instances!=count || files!=v.fileBits){
+            v.fileBits=files;
+            v.subject=std::move(active);v.extensions=caps;v.diffBits=bits;v.instances=count;repaint();
+        }
+        auto request=service.link.request.load();
+        if(v.showLink && v.subject.actor){
+            if(!request || *request!=v.subject)
+                service.link.request.store(std::make_shared<const Subject>(v.subject));
+        }else if(request)service.link.request.store({});
+        auto result=service.link.result.load();
+        if(!v.showLink || !result || result->subject!=v.subject)result.reset();
+        if(result!=v.reading){v.reading=std::move(result);repaint();}
         auto cfg=rules.load();
         if(cfg!=appearance){appearance=std::move(cfg);repaint();}
         syncCostume();
@@ -122,7 +155,8 @@ struct Surface {
         if(!data)return;
         if(GetCapture()==panel)ReleaseCapture();
         v.filtering=!query.empty();
-        v.rows=data->catalog.rows(v.target.npc(),v.male,v.tab,query,&data->singles);
+        auto live=hunterViews.load();auto* wearer=live?v.target.current(*live):nullptr;
+        v.rows=data->catalog.rows(v.target.npc(),v.male,v.tab,query,&data->singles,wearer?wearer->sex:0);
         v.first=reset?0:std::clamp(v.first,0,v.maxFirst());
         v.cursor={};keyboard=false;wheel=0;repaint();
     }
@@ -148,6 +182,7 @@ struct Surface {
         bool resizeBar=role.handler()!=v.target.handler();
         if(!change)role.costume=v.target.costume;
         else selectedCostume=-1;
+        if(change){v.instance=0;v.showLink=false;}
         v.target=std::move(role);
         if(resizeBar){
             if(embedded)resize();
@@ -172,7 +207,7 @@ struct Surface {
     void refreshList(bool force=false) {
         auto current=service.contents.load();
         if(!current || (!force && current==data))return;
-        bool rowsChanged=force || !data || current->catalog.presets!=data->catalog.presets || current->singles!=data->singles;
+        bool rowsChanged=force || !data || !current->sameRows(*data);
         data=std::move(current);
         if(force || roles!=data->roles){
             roles=data->roles;
@@ -202,6 +237,7 @@ struct Surface {
         else {v.message.clear();repaint();}
     }
     void deactivate(){
+        if(shown)service.link.request.store({});
         if(GetCapture()==panel)ReleaseCapture();
         if(combo && IsWindow(combo))SendMessageW(combo,CB_SHOWDROPDOWN,FALSE,0);
         if(costumes && IsWindow(costumes))SendMessageW(costumes,CB_SHOWDROPDOWN,FALSE,0);
@@ -226,6 +262,8 @@ struct Surface {
     }
     void click(Cursor c) {
         switch(c.hit) {
+        case Hit::Link:v.showLink=!v.showLink;refreshStatus();repaint();break;
+        case Hit::NextInstance:if(v.instances){v.instance=(v.instance+1)%v.instances;refreshStatus();repaint();}break;
         case Hit::HandlerMode:
             if(v.target.handler() && v.target.separate()!=bool(c.at))
                 apply(c.at?Action::Separate:Action::Unified);

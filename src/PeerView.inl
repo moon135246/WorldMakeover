@@ -12,6 +12,7 @@ inline std::wstring progress(const HunterView& h,unsigned bit){
 }
 inline std::wstring evidence(const HunterView& h,int i) {
     auto bit=1u<<i;
+    if(h.unlisted&bit)return L"未收录";
     if(h.invalid&bit)return L"差分不符";
     if(h.verified&bit)return L"隐藏已核验";
     if(h.partial&bit)return L"部分已核验";
@@ -58,7 +59,10 @@ inline void paintPeers(Brushwork& p,const View& v) {
     else if(h->unreadable)status=L"等待读取";
     else if(!fresh)status=L"更新中";
     else status=std::to_wstring(std::popcount(h->finished))+L" / 5 件就绪";
-    p.text({189,8,135,45},status,16,left?p.colors.warning:fresh && h->finished==31?p.colors.positive:p.colors.text,Right);
+    if(single){
+        linkControl(p,linkButton(18,10,312,40),v.showLink?L"‹  返回外观":status+L" · 联动 ›",v.cursor.hit==Hit::Link);
+        if(v.showLink){linkPage(p,v,popupLink);return;}
+    }else p.text({189,8,135,45},status,16,p.colors.text,Right);
     p.text({23,58,302,33},single?(left?L"请重新选择同场猎人":L"仅本次出场  ·  个人规则优先"):
            L"仅本机显示  ·  包含后来入场的猎人",15,p.colors.secondary,Center);
     auto modes=[&](int i,int value) {
@@ -80,6 +84,7 @@ inline void paintPeers(Brushwork& p,const View& v) {
             p.fill({b.x,b.y+3,2,48},p.tone(0xff79b894,blue));
         }
         p.icon({24,b.y+7,39,39},i,false,false);
+        if(keyed(v.extensions[i]))keyMark(p,{24,b.y+7,39,39});
         auto label=left?L"—":dest>=0?shortId(i,dest):role==copyLocal?L"等待本机":L"原装";
         p.text({69,b.y+1,44,27},partNames[i],15,p.colors.text);
         p.name({109,b.y+1,145,27},label,16.5f,left?p.colors.hint:p.colors.title);
@@ -121,7 +126,7 @@ inline void paintPeers(Brushwork& p,const View& v) {
         else info=L"点部位行可撤销个人设置";
     }else info=present?std::to_wstring(finished)+L" 人已就绪   ·   "+std::to_wstring(exceptions)+L" 人有个人设置":L"暂无同场猎人，规则已保留";
     if(!left && (!single || (fresh && !h->unreadable))){
-        wdp=L"预设匹配 "+std::to_wstring(matching)+L" 件";
+        wdp=single?diffSummary(v,matching):matching?L"预设匹配 "+std::to_wstring(matching)+L" 件":L"暂无已核验的预设匹配";
         if(expected)wdp+=L"   ·   隐藏核验 "+std::to_wstring(verified)+L"/"+std::to_wstring(expected)+L" 件";
     }
     p.text({19,649,310,32},info,15,canEdit?p.colors.text:p.colors.warning,Center);

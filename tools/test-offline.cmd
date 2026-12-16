@@ -17,7 +17,7 @@ set "BASE=Settings.obj NpcLabels.obj NpcVariants.obj Zydis.obj safetyhook.obj"
 set "NPC=Game.obj HunterVariants.obj NpcPose.obj %BASE%"
 set "UI=NpcRuntime.obj %NPC%"
 set "LIBS=/link user32.lib gdi32.lib dwmapi.lib gdiplus.lib comctl32.lib"
-for %%F in (test_npc_pose test_npc_runtime test_outfits test_wardrobe test_peer_refresh test_hub test_lifetime test_handler test_npc_sync) do (
+for %%F in (test_npc_pose test_npc_runtime test_outfits test_wardrobe test_peer_refresh test_hub test_lifetime test_handler test_npc_sync test_peer_sync) do (
   call :check %%F
   if errorlevel 1 exit /b 1
 )
@@ -31,6 +31,7 @@ if "%~1"=="test_npc_pose" set "OBJS=NpcPose.obj"
 if "%~1"=="test_npc_runtime" set "OBJS=%NPC%"
 if "%~1"=="test_outfits" set "OBJS=%NPC%"
 if "%~1"=="test_peer_refresh" set "OBJS=%BASE%"
+if "%~1"=="test_peer_sync" set "OBJS=%BASE%"
 cl %CXX% /I"%ROOT%\third_party\safetyhook" "%TESTS%\%~1.cpp" %OBJS% /Fe"%WMP_OUT%\%~1.exe" %LIBS%
 if errorlevel 1 exit /b 1
 set "DATA=%WMP_TEST%\%~1"

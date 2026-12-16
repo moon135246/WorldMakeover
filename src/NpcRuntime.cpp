@@ -1,6 +1,10 @@
 #include "Makeover.h"
 #include "NpcPose.h"
+#include "MeshWatch.h"
+#include "HunterRoster.h"
 #include "NpcVariants.h"
+#include "WorldDiffParts.h"
+namespace wm::hunter {void appendParts(parts::Batch&,ULONGLONG);}
 #include "safetyhook.hpp"
 #include <algorithm>
 #include <bitset>
@@ -69,6 +73,12 @@ struct PartPhysics {
 struct MountedPart {
     UnitRef ref;
     PartPhysics physics;
+    const uint64_t serial=parts::nextSerial();
+    ULONGLONG missingSince{};
+    parts::Mask lastTarget;
+    // Keep submitting the actual mounted asset during a failed or incomplete
+    // outfit change. Release the binding with the unit, not with the rule.
+    VariantPiece variant;
 };
 struct Coverage {
     bool dummyHelm{},face{},hair{},checkTorso{};
@@ -111,12 +121,23 @@ struct Outfit {
     size_t count() const {return sources.size();}
     bool full() const {return count()==5;}
     Address unit(size_t i) const {return parts[i]?parts[i]->ref.unit:0;}
+    unsigned released{};
+    void releaseSlot(size_t i) {
+        auto& ref=parts[i]->ref;
+        engine<void(*)(Address)>(0x2228f10)(ref.unit);
+        assign(ref,0);
+        modelPaths[i].clear();
+        fit.reset();
+        released|=1u<<i;
+    }
     bool complete(Address owner,NativeRig currentRig) const {
         if(rig!=currentRig || !currentRig.ready()) return false;
-        for(size_t i=0;i<count();i++)
+        for(size_t i=0;i<count();i++) {
+            if((released&(1u<<i)) && !unit(i))continue;
             if(!unit(i) || !(at<unsigned char>(unit(i),12)&0xe) ||
                at<Address>(unit(i),0x548)!=owner ||
                at<Address>(unit(i),0x2a0)!=parts[i]->physics.model) return false;
+        }
         return count()>0;
     }
     void remove() {
@@ -282,6 +303,39 @@ struct Resource {
     }
     ~Resource() { if(value) engine<void(*)(Address)>(0x22174d0)(value); }
 };
+// A newly constructed child is visible to other plugins before the engine
+// submits that frame's COPY queue. Request the two heavy bath resources in
+// separate updates, retaining only model references (never actors or commands).
+// Always resolve the current rules again before binding.
+constexpr std::string_view bathBody=R"(pl\f_equip\pl106_0000\body\mod\f_body106_0000)";
+constexpr std::string_view bathArm=R"(pl\f_equip\pl106_0000\arm\mod\f_arm106_0000)";
+struct BathStage {
+    std::unique_ptr<Resource> body,arm;
+    bool preparing{};
+    bool touched{};
+    Address manager{};
+    void begin(Address resources) {
+        if(manager!=resources){body.reset();arm.reset();}
+        manager=resources;preparing=touched=false;
+    }
+    bool defer(const std::vector<std::string>& paths,bool bodyReady,bool armReady){
+        if(paths.size()!=5 || paths[1]!=bathBody)return false;
+        touched=true;
+        if(preparing)return true;
+        if(!bodyReady && !body) {
+            body=std::make_unique<Resource>(manager,0x51c4330,paths[1],".mod3");
+            return preparing=true;
+        }
+        if(paths[2]==bathArm && !armReady && !arm){
+            arm=std::make_unique<Resource>(manager,0x51c4330,paths[2],".mod3");
+            return preparing=true;
+        }
+        return false;
+    }
+    void finish(){
+        if(!touched || !preparing){body.reset();arm.reset();}
+    }
+};
 bool compatible(Address child,Address parent) {
     auto joints=at<Address>(child,0x4a8), map=at<Address>(parent,0x4b0);
     int count=at<int>(child,0x4a0);
@@ -330,6 +384,73 @@ bool addPart(Address units,Address resources,Address owner,int line,const std::s
 }
 struct Retry {Identity who;std::vector<std::string> sources,paths;ULONGLONG next;};
 std::map<Address,Retry> retries;
+void describeMount(parts::Batch& batch,Outfit& outfit,Address owner,size_t slot,
+                   PieceLook& look,unsigned& hiddenCount,ULONGLONG now){
+    auto& unit=*outfit.parts[slot];
+    const auto& base=unit.variant;
+    if(!base.baseline || !base.geometry || !batch.api || !base.model.empty() ||
+       outfit.modelPaths[slot]!=outfit.sources[slot])return;
+    const auto& path=outfit.sources[slot];
+    auto item=batch.add(owner,unit.ref.unit,unit.physics.model,unit.serial,parts::slotOf(path),
+                        parts::Npc,path,base.geometry->stamp,base.baseline);
+    if(item && batch.target(*item)){
+        unit.missingSince=0;
+        look=base.geometry->look(batch.result);
+        hiddenCount=unsigned(std::count(batch.result.begin(),batch.result.end(),uint8_t(1)));
+        if(unit.lastTarget!=batch.result){
+            if(!unit.lastTarget.empty())
+                log("WorldDiff V1: NPC target id="+std::to_string(outfit.id)+" serial="+std::to_string(unit.serial)+
+                    " part="+std::to_string(item->part)+" hidden="+std::to_string(hiddenCount));
+            unit.lastTarget=batch.result;
+        }
+    }else if(!unit.missingSince || !parts::connected.load())unit.missingSince=now;
+    else if(now-unit.missingSince>=2000 && parts::connected.load())parts::reject(path);
+}
+void submitParts(parts::Batch& batch,ULONGLONG now) {
+    hunter::appendParts(batch,now);
+    static parts::Continuity continuity;
+    auto manager=at<Address>(gameBase,0x50139a0);
+    auto local=manager?at<Address>(manager,0x50):0;
+    const bool accepted=batch.send();
+    const bool ok=continuity.use(bool(batch.api),accepted,local,now);
+    if(!local){
+        std::lock_guard guard(parts::skipLock);
+        parts::skipped.clear();
+    }
+    if(parts::connected.exchange(ok)!=ok)
+        log(ok?"WorldDiff V1: connected":"WorldDiff V1: fallback");
+    static std::array<unsigned,3> previous{};
+    std::array<unsigned,3> counts{};
+    if(ok)for(auto& item:batch.entries)++counts[item.kind-1];
+    if(previous!=counts){
+        previous=counts;
+        log("WorldDiff V1: NPC="+std::to_string(counts[0])+" self="+std::to_string(counts[1])+
+            " peer="+std::to_string(counts[2]));
+    }
+}
+// Collect only live equipment, including WDP aliases and single-piece
+// legacy rules. Original NPC bodies, face lenses and hair are never targets.
+void inspectEquipment(ULONGLONG now) noexcept {
+    try {
+        mesh::Groups groups;
+        mesh::collectHunters(groups);
+        for(auto& [owner,item]:outfits) {
+            if(!item)continue;
+            for(size_t i=0;i<item->count();++i){
+                auto child=item->unit(i);
+                if(!child || (at<uint8_t>(child,12)&14)==0 || at<Address>(child,0x548)!=owner)continue;
+                auto& p=*item->parts[i];
+                auto model=at<Address>(child,0x2a0);
+                if(!model || model!=p.physics.model)continue;
+                auto slot=parts::slotOf(item->sources[i]);
+                mesh::Holder h{item->scene?mesh::Kind::Scene:mesh::Kind::Npc,slot,p.serial,
+                    owner,child,at<Address>(child,0x4a8),at<Address>(child,0x748)};
+                mesh::add(groups,item->modelPaths[i].c_str(),model,h);
+            }
+        }
+        mesh::watch().tick(gameBase,groups,now);
+    }catch(...){/* a missing or changing resource must not block normal outfit updates */}
+}
 void refresh() {
     auto config=rules.load();
     if(!config || !npcReady) return;
@@ -337,6 +458,7 @@ void refresh() {
     if(!units || !resources) return;
     unsigned lines=at<unsigned>(units,0x3e38);
     if(lines>64) return;
+    parts::Batch submission(parts::connect());
     std::map<Address,Identity> visibleReplacements;
     std::map<Address,PartPhysics> activePhysics;
     std::map<Address,Address> lensOwners,activeLenses;
@@ -344,6 +466,14 @@ void refresh() {
     std::set<Address> present;
     std::string previewBody;
     const auto now=GetTickCount64();
+    inspectEquipment(now);
+    static auto* prefetch=new BathStage;
+    prefetch->begin(resources);
+    bool bodyReady=false,armReady=false;
+    for(const auto& [_,item]:outfits)if(item && item->full()){
+        bodyReady|=item->unit(1) && item->modelPaths[1]==bathBody;
+        armReady|=item->unit(2) && item->modelPaths[2]==bathArm;
+    }
     for(unsigned line=0;line<lines;line++) {
         Address u=at<Address>(units,0x80+line*0xf8);
         for(int step=0;u && step<4096;step++,u=at<Address>(u,0x30)) {
@@ -387,8 +517,15 @@ void refresh() {
             auto& result=state.text;
             auto report=[&] {
                 if(scene) result=L"过场 · "+result;
-                feedback[id]=state;
-                if(inherited) feedback[body]=state;
+                auto publish=[&](const std::string& key){
+                    auto& row=feedback[key];
+                    auto list=std::move(row.instances);
+                    row=state;
+                    if(!state.instances.empty() && list.size()<48)list.push_back(state.instances.front());
+                    row.instances=std::move(list);
+                };
+                publish(id);
+                if(inherited)publish(body);
             };
             if(!rule || rule->base=="-" || rule->base==body) {
                 result=L"在场 · 跟随游戏";
@@ -409,6 +546,7 @@ void refresh() {
             identity.rig=NativeRig::read(u);
             std::vector<std::string> desired;
             std::array<PieceLook,5> looks{};
+            std::array<VariantPiece,5> variants{};
             unsigned masked=0;
             bool pending=false,unmatched=false,readError=false,paused=false;
             for(size_t i=0;i<sources.size();i++) {
@@ -423,18 +561,35 @@ void refresh() {
                 unmatched|=part.state==VariantState::Mismatch;
                 readError|=part.state==VariantState::Error;
                 paused|=part.state==VariantState::Paused;
+                variants[i]=std::move(part);
             }
             if(current && (current->original!=model || current->data!=data || current->id!=number || current->scene!=scene ||
                !current->complete(u,identity.rig))) {
                 current->remove();
                 current.reset();
             }
+            auto& plan=mesh::recovery();
+            bool waiting=false;
+            if(plan.active(now)){
+                for(size_t i=0;i<desired.size();++i){
+                    if(desired[i]!=plan.group.path)continue;
+                    waiting=true;
+                    if(!current || current->count()!=desired.size() || !current->unit(i) ||
+                       current->modelPaths[i]!=desired[i])continue;
+                    auto& part=*current->parts[i];
+                    if(plan.release(u,part.serial,part.physics.model,parts::slotOf(current->sources[i])))
+                        current->releaseSlot(i);
+                }
+            }
             const bool needLoad=!current || current->sources!=sources || current->modelPaths!=desired;
-            if(!pending && needLoad && identity.rig.ready()) {
+            bool deferred=false;
+            if(!waiting && !pending && needLoad && identity.rig.ready()) {
                 auto fail=retries.find(u);
                 bool first=fail==retries.end() || fail->second.sources!=sources ||
                            fail->second.who!=identity || fail->second.paths!=desired;
-                if(first || now>=fail->second.next) {
+                const bool allowed=first || now>=fail->second.next;
+                deferred=allowed && !scene && prefetch->defer(desired,bodyReady,armReady);
+                if(allowed && !deferred) {
                     auto next=std::make_unique<Outfit>();
                     next->rig=identity.rig;
                     next->id=number;next->data=data;next->original=model;next->scene=scene;
@@ -467,6 +622,7 @@ void refresh() {
                     } else {
                         next->remove();
                         if(first) log((scene?"NPC scene could not bind ":"NPC could not bind ")+id+" part="+std::to_string(part)+" "+sources[part]);
+                        if(current && current->released){current->remove();current.reset();}
                         retries[u]={identity,sources,desired,now+5000};
                     }
                 }
@@ -476,18 +632,38 @@ void refresh() {
                 identity.fit=current->fit;
                 // Retain the old visibility decisions while a new slot is loading
                 // or when it failed. Face and hair can come from different slots.
-                if(!pending && current->modelPaths==desired && current->sources==sources)
-                    current->cover=current->full()?coverage(looks):Coverage{};
+                const bool settled=!pending && current->modelPaths==desired && current->sources==sources;
+                for(size_t i=0;i<current->count();i++){
+                    if(current->released&(1u<<i))continue;
+                    if(settled)current->parts[i]->variant=std::move(variants[i]);
+                    describeMount(submission,*current,u,i,looks[i],state.hidden[i],now);
+                }
+                if(settled)current->cover=current->full()?coverage(looks):Coverage{};
                 identity.cover=current->cover;
-                if(identity.full && !identity.cover.dummyHelm && facialRig(current->unit(0)))
+                if(identity.full && !identity.cover.dummyHelm && current->unit(0) && facialRig(current->unit(0)))
                     identity.faceHelm=current->unit(0);
                 visibleReplacements.emplace(u,identity);
                 for(size_t i=0;i<current->count();i++) {
+                    if(current->released&(1u<<i))continue;
                     const auto& physics=current->parts[i]->physics;
                     if(physics.chain.resource) activePhysics.emplace(current->unit(i),physics);
                 }
                 state.applied=!pending && current->modelPaths==desired && current->sources==sources;
                 if(state.applied) {
+                    if(panelShown.load(std::memory_order_relaxed)){
+                        auto& who=state.instances.emplace_back();
+                        who.actor=u;who.npc=number;who.body=body;who.scene=scene;
+                        for(size_t n=0;n<current->count();n++){
+                            auto i=parts::slotOf(current->sources[n]);
+                            if(i>=5)continue;
+                            const auto& part=*current->parts[n];
+                            if(state.matched&(1u<<n))who.matched|=1u<<i;
+                            if(variants[n].state==VariantState::Mismatch)who.invalid|=1u<<i;
+                            if(variants[n].state==VariantState::Unlisted)who.unlisted|=1u<<i;
+                            who.pieces[i]={current->unit(n),part.physics.model,current->sources[n],part.physics.chain.resource!=0};
+                            if(!who.generation)who.generation=part.serial;
+                        }
+                    }
                     result=current->fit?L"已应用 · 外观骨架比例":L"已应用 · 原生骨架绑定";
                     if(state.matched) result+=L" · 差分 "+std::to_wstring(std::bitset<5>(state.matched).count())+L" 件";
                     if(unmatched) result+=L" · 预设不匹配";
@@ -500,9 +676,12 @@ void refresh() {
                 else result=L"部件未就绪，暂时保留上次搭配";
             } else if(pending) result=L"正在读取部件差分…";
             else result=retries.contains(u)?L"部件或骨架不可用，保留原装":L"在场 · 等待骨架就绪";
+            if(deferred)result=L"正在准备浴场模型…";
+            if(waiting)result=L"正在重新载入异常部件…";
             report();
         }
     }
+    prefetch->finish();
     if(!previewBody.empty() && !feedback.contains("npc002"))
         feedback["npc002"]={previewBody,L"管家试衣保留原装",0,{},false,true};
     std::erase_if(activeLenses,[&](const auto& entry) {
@@ -526,6 +705,7 @@ void refresh() {
         if(entry.second) entry.second->remove();
         return true;
     });
+    submitParts(submission,now);
     std::erase_if(retries,[&](const auto& entry){return !present.contains(entry.first);});
     {std::lock_guard lock(statusLock);liveStatus.swap(feedback);}
 }
@@ -534,7 +714,7 @@ void move(Address main) {
     auto now=GetTickCount64();
     updateLoadedPeers();
     if(npcVariantsChanged() || now>=next) {
-        next=now+150;
+        next=now+(parts::connected.load()?90:150);
         refresh();
     }
     frameHook.original<void(*)(Address)>()(main);

@@ -51,6 +51,6 @@ copy /y "%OUT%\WorldMakeover.dll" "%PKG%\WorldMakeover.dll" >nul || exit /b 1
 copy /y "%ROOT%\LICENSE" "%PKG%\WorldMakeover\LICENSE.txt" >nul || exit /b 1
 copy /y "%ROOT%\THIRD_PARTY_NOTICES.md" "%PKG%\WorldMakeover\" >nul || exit /b 1
 copy /y "%ROOT%\CHANGELOG.md" "%PKG%\WorldMakeover\更新日志.md" >nul || exit /b 1
-for %%F in (LICENSE.SafetyHook LICENSE.Zydis LICENSE.Zycore WorldDiff-LICENSE.txt WorldPluginHub-LICENSE.txt) do copy /y "%ROOT%\licenses\%%F" "%PKG%\WorldMakeover\licenses\%%F" >nul || exit /b 1
+for %%F in (LICENSE.SafetyHook LICENSE.Zydis LICENSE.Zycore WorldDiff-LICENSE.txt WorldShapeKeys-LICENSE.txt WorldPluginHub-LICENSE.txt) do copy /y "%ROOT%\licenses\%%F" "%PKG%\WorldMakeover\licenses\%%F" >nul || exit /b 1
 echo Staged "%PKG%\WorldMakeover.dll"
 exit /b 0

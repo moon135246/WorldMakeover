@@ -128,7 +128,7 @@ void verifyLayouts(const Contents& data){
             if(l.list()){
                 hit(l.searchBox(v.target.npc()),Hit::Search);
                 if(v.target.npc())for(int i=0;i<2;i++)hit(l.sexBox(i),Hit::Gender,i);
-                for(int i=0;i<(v.target.npc()?4:3);i++)hit(l.tab(i,v.target.npc()),Hit::Category,i);
+                for(int i=0;i<(v.target.npc()?5:4);i++)hit(l.tab(i,v.target.npc()),Hit::Category,i);
                 for(int start:{0,std::max(0,v.maxFirst())}){
                     v.first=start;
                     for(int i=0;i<v.end()-v.first;i++){
@@ -158,6 +158,7 @@ void verifyLayouts(const Contents& data){
     std::cout<<"PASS responsive layouts="<<pages<<" hit tests="<<probes<<" 96-240 dpi, sidebars, min size and compact detail\n";
 }
 
+#include "LinkFixture.inl"
 void operations(const fs::path& dest){
     PanelService s;
     s.scan(10);
@@ -181,6 +182,7 @@ void operations(const fs::path& dest){
     pass("queued base and waist in order, preserved other NPC, no save in UI callback");
     verifyLayouts(*d);
     View v;v.target=bar;v.state=atBar;v.cursor={Hit::Source,1,3};
+    linkFixture(dest,*d,v);
     shot(dest/L"NPC-正常.png",*d,v,975,627,144);
     shot(dest/L"NPC-展开侧栏.png",*d,v,969,627,144);
     auto longName=v;longName.target={"npc709",L"NPC 酒场的斗技场接待员 npc709",true};longName.cursor={};longName.state={};

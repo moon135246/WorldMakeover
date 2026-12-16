@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DLL = "nativePC/plugins/WorldMakeover.dll"
 BASE = "nativePC/plugins/WorldMakeover/"
 LICENSES = ("LICENSE.SafetyHook", "LICENSE.Zydis", "LICENSE.Zycore",
-            "WorldDiff-LICENSE.txt", "WorldPluginHub-LICENSE.txt")
+            "WorldDiff-LICENSE.txt", "WorldShapeKeys-LICENSE.txt", "WorldPluginHub-LICENSE.txt")
 
 
 def require(condition, message):

@@ -18,7 +18,8 @@ struct HunterView {
     Slots personal=inheritAll,policy=follow,original=follow,target=follow,actual=follow;
     unsigned ready{},finished{},pending{},restoring{},failed{},unsupported{},waiting{},owned{};
     // A profile on disk, verified signatures and observed visibility are different observations.
-    unsigned preset{},matched{},queried{},hidden{},invalid{},expected{},partial{},verified{};
+    unsigned preset{},matched{},queried{},hidden{},invalid{},unlisted{},expected{},partial{},verified{};
+    Subject subject;
     bool operator==(const HunterView&) const = default;
 };
 struct RosterView {
