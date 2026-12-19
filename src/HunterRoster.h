@@ -9,7 +9,7 @@ namespace wm {
 inline constexpr int copyLocal=-2,inheritPeer=-3;
 inline constexpr Slots inheritAll{inheritPeer,inheritPeer,inheritPeer,inheritPeer,inheritPeer};
 inline constexpr unsigned fullOutfit=31;
-enum class SceneKind : unsigned char { Unknown, Gathering, Quest };
+enum class SceneKind : unsigned char { Unknown, Gathering, Quest, Preview };
 struct HunterView {
     uint64_t generation{};
     int slot{-1};

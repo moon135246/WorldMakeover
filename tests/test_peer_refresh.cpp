@@ -7,6 +7,7 @@ using namespace fixture;
 namespace {
 #include "test_hot_reload.inl"
 #include "test_face_helm.inl"
+#include "test_save_preview.inl"
 void faceSettings(Game& g){
     g.reset();g.join(2,wolf);g.join(4,wolf);g.stable();
     g.request(bath);g.run(550);
@@ -364,7 +365,7 @@ int wmain(int argc,wchar_t** argv) {
     try{
         if(argc!=2 || !fs::path(argv[1]).is_absolute())return 2;
         settingsDir=argv[1];Game game;
-        faceHelm(game);hotReload(game);faceSettings(game);meshRecovery(game);recovery(game);delayed(game);splitSex(game);loading(game);lifecycle(game);personal(game);pressure(game);slowPressure(game);timed(game);mixedLobby(game);
+        savePreview(game);faceHelm(game);hotReload(game);faceSettings(game);meshRecovery(game);recovery(game);delayed(game);splitSex(game);loading(game);lifecycle(game);personal(game);pressure(game);slowPressure(game);timed(game);mixedLobby(game);
         return 0;
     } catch(const std::exception& e){std::cerr<<"FAIL "<<e.what()<<'\n';return 1;}
 }

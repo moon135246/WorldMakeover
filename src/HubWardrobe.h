@@ -334,7 +334,7 @@ inline void hubCurrent(Brushwork& p,const HubLayout& l,const View& v,const Weari
         if(status.empty())status=L"目标进场后自动应用";
     }else if(auto snap=hunterViews.load();snap && v.target.current(*snap)){
         auto& h=*v.target.current(*snap);
-        summary=L"已就绪 "+std::to_wstring(std::popcount(h.finished))+L" / 5 件";
+        summary=(snap->scene==SceneKind::Preview?L"存档预览  ":L"已就绪 ")+std::to_wstring(std::popcount(h.finished))+L" / 5 件";
         if(h.failed){accent=p.colors.warning;status=L"资源失败，正在自动重试";}
         else if(h.restoring)status=L"正在恢复原装";
         else if(h.loading || h.pending)status=L"正在核对实际装配的模型";

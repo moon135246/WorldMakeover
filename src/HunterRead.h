@@ -27,8 +27,17 @@ inline SceneKind stageKind(int id) {
     default:return SceneKind::Unknown;
     }
 }
+// The title UI keeps the last avatar alive while no save is selected.
+// Use the exact live registration, never a fixed GUI index or a cached actor alone.
+struct SaveWindow {
+    Addr gui{},table{},window{};
+    unsigned index{};
+    bool operator==(const SaveWindow&) const=default;
+};
 struct Scene {
     Addr base{},manager{},roster{},local{};
+    SaveWindow selection{};
+    bool preview() const {return selection.window!=0;}
     bool operator==(const Scene&) const=default;
 };
 struct Owner {
@@ -70,27 +79,59 @@ struct Observation {
     bool busy{};
     unsigned mask{};
 };
-inline Presence readScene(Addr game,Scene* s) {
-    __try {
-        s->base=game;
-        s->manager=get<Addr>(game,0x50139a0);s->roster=get<Addr>(game,0x500eca0);
-        if(!s->manager || !s->roster)return Presence::Empty;
-        s->local=get<Addr>(s->manager,0x50);
-        if(!s->local)return Presence::Empty;
-        if(get<Addr>(s->roster)!=game+0x33fe5b0 || get<Addr>(s->local)!=game+0x34a6d18)
-            return Presence::Unknown;
-        return Presence::Present;
-    } __except(EXCEPTION_EXECUTE_HANDLER) {return Presence::Unknown;}
+// Called inside the guarded scene reads below. Both the title selector
+// and its displayed hunter are required. Empty save rows keep the window.
+inline bool visibleSelector(Addr base,Addr window) {
+    return window>=0x10000 && get<Addr>(window)==base+0x3487740 &&
+           (get<unsigned>(window,0x14)&0x10);
+}
+inline bool selectionCurrent(const Scene& s) {
+    auto& w=s.selection;
+    if((s.manager && get<Addr>(s.manager,0x50)) ||
+       get<Addr>(s.base,0x51c4640)!=w.gui || get<Addr>(w.gui,0x278)!=w.table)return false;
+    auto count=get<unsigned>(w.gui,0x268),capacity=get<unsigned>(w.gui,0x26c);
+    return w.index<count && count<=capacity && capacity<=4096 &&
+           get<Addr>(w.table,8*w.index)==w.window && visibleSelector(s.base,w.window) &&
+           get<Addr>(s.roster,0x58)==s.local && (get<unsigned>(s.local,0x14)&0x12)==0x12;
 }
 inline bool sceneCurrent(const Scene& s) {
     __try {
-        return get<Addr>(s.base,0x50139a0)==s.manager && get<Addr>(s.manager,0x50)==s.local &&
+        return s.roster && s.local && get<Addr>(s.base,0x50139a0)==s.manager &&
                get<Addr>(s.base,0x500eca0)==s.roster && get<Addr>(s.roster)==s.base+0x33fe5b0 &&
-               get<Addr>(s.local)==s.base+0x34a6d18;
+               get<Addr>(s.local)==s.base+0x34a6d18 &&
+               (s.preview()?selectionCurrent(s):s.manager && get<Addr>(s.manager,0x50)==s.local);
     } __except(EXCEPTION_EXECUTE_HANDLER) {return false;}
+}
+// Only the outfit scheduler opts into the preview. A save avatar must
+// never become a donor for NPC faces, nor a source of remote player rules.
+inline Presence readScene(Addr game,Scene* s,bool allowPreview=false) {
+    __try {
+        *s={};s->base=game;
+        s->manager=get<Addr>(game,0x50139a0);s->roster=get<Addr>(game,0x500eca0);
+        if(!s->roster)return Presence::Empty;
+        s->local=s->manager?get<Addr>(s->manager,0x50):0;
+        if(s->local)return sceneCurrent(*s)?Presence::Present:Presence::Unknown;
+        if(!allowPreview || get<Addr>(s->roster)!=game+0x33fe5b0)return Presence::Empty;
+        auto avatar=get<Addr>(s->roster,0x58);
+        if(!avatar || get<Addr>(avatar)!=game+0x34a6d18 ||
+           (get<unsigned>(avatar,0x14)&0x12)!=0x12)return Presence::Empty;
+        auto gui=get<Addr>(game,0x51c4640);
+        if(!gui)return Presence::Empty;
+        auto table=get<Addr>(gui,0x278);
+        auto count=get<unsigned>(gui,0x268),capacity=get<unsigned>(gui,0x26c);
+        if(!table || !count || count>capacity || capacity>4096)return Presence::Empty;
+        for(unsigned i=0;i<count;i++){
+            auto window=get<Addr>(table,i*8);
+            if(!visibleSelector(game,window))continue;
+            s->local=avatar;s->selection={gui,table,window,i};
+            return sceneCurrent(*s)?Presence::Present:Presence::Unknown;
+        }
+        return Presence::Empty;
+    } __except(EXCEPTION_EXECUTE_HANDLER) {return Presence::Unknown;}
 }
 inline bool ownerCurrent(const Owner& o) {
     __try {
+        if(o.scene.preview() && (!o.local() || o.record!=o.scene.roster+0x40))return false;
         return sceneCurrent(o.scene) && get<Addr>(o.record)==o.scene.base+0x33fe588 &&
             get<Addr>(o.record,0x18)==o.actor && get<Addr>(o.record,8)==o.token &&
             get<Addr>(o.actor)==o.scene.base+0x34a6d18 &&
@@ -178,6 +219,7 @@ inline bool workBusy(const Owner& o) {
 }
 inline Presence readOwner(const Scene& s,int slot,Owner* out) {
     __try {
+        if(s.preview() && slot!=0)return Presence::Empty;
         auto& o=*out;
         o.scene=s;o.record=s.roster+0x40+slot*0x740;
         auto vt=get<Addr>(o.record);

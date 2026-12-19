@@ -1,0 +1,111 @@
+// Steam 421810 save selection. Row zero owns a complete, rigged avatar
+// even when the cursor is on an empty save or the player returns to title.
+void savePreview(Game& g){
+    int prior=g.me;
+    g.me=0;g.reset(wolf);
+    auto& p=g.players[0];
+    p.equipment(follow);p.layered(follow);
+    g.join(9,bath);
+    g.helm=true;g.onFace=mountHelm;g.slow=true;
+    g.cfg.self=all(504);g.cfg.peers=wolf;
+    Bytes gui(0x290),table(8*256),window(48),second(48);
+    put(g.globals,0x51c4640,address(gui));
+    put(gui,0x278,address(table));put(gui,0x268,44u);put(gui,0x26c,256u);
+    put(table,21*8,address(window));put(table,43*8,address(second));
+    for(auto* u:{&window,&second})put(*u,0,g.base+0x3487740);
+    put(window,0x14,0x13u);put(second,0x14,0x10u);
+    put(g.manager,0x50,P{});put(p.actor,0x14,0x13u);
+    g.stable();g.run(1300);
+    auto& v=g.view.rows[0];
+    std::cout<<"save selection self="<<g.view.self<<" calls="<<g.calls.size()<<" ready="
+             <<std::popcount(v.finished)<<" ids=";
+    for(auto id:p.getIds())std::cout<<id<<' ';
+    std::cout<<'\n';
+    check(g.view.self==0 && v.local && v.finished==31 && !v.failed &&
+          p.getIds()==all(504) && g.calls.size()==5 && g.extra==2,"visible save avatar not dressed");
+    check(!g.view.rows[9].generation && g.players[9].getIds()==bath,"preview leaked peer rules");
+    check(!changePersonal(0,v.generation,bath),"preview accepted peer override");
+    check(g.cfg.self==all(504) && g.cfg.peers==wolf,"preview altered user choices");
+    passed("preview 300->504, HelmFace and no peer dispatch");
+
+    check(g.view.scene==SceneKind::Preview && v.original==wolf,"preview baseline");
+    Scene donor{};
+    check(readScene(g.base,&donor)!=Presence::Present,"preview became a face donor");
+    auto first=g.scheduler.capture[0].owner;
+    check(ownerCurrent(first),"missing live preview");
+    auto generation=v.generation;
+    put(p.actor,0x14,0x11u);
+    check(!ownerCurrent(first),"hidden avatar still usable");
+    g.cfg.self=follow;g.run(1650);
+    check(g.view.self<0 && !v.generation && g.clean() && g.calls.size()==5,
+          "hidden save dispatched or stayed managed");
+    put(p.actor,0x14,0x13u);g.run(1200);
+    check(v.generation!=generation && v.finished==31 && p.getIds()==wolf &&
+          g.clean() && g.calls.size()==10,"cached preview could not restore true original");
+    passed("empty row hidden, no calls, same cached avatar resumes exact undo");
+
+    g.cfg.self=follow;g.cfg.self[3]=512;g.run(680);
+    auto mixed=wolf;mixed[3]=512;
+    check(p.getIds()==mixed && g.calls.size()==11 && v.finished==31,"single preview waist");
+    g.cfg.self=all(504);g.cfg.self[3]=512;g.run(1100);
+    auto wanted=all(504);wanted[3]=512;
+    check(p.getIds()==wanted && g.calls.size()==15 && v.original==wolf,"mixed preview");
+    put(p.actor,0x14,0x11u);g.run(580);
+    put(g.roster,Game::row(0)+8,P{3003});
+    put(p.actor,0x14,0x13u);g.cfg.self=follow;g.run(900);
+    check(v.finished==31 && g.clean() && p.getIds()==wanted && g.calls.size()==15,
+          "new record inherited preview undo");
+    put(g.roster,Game::row(0)+8,P{99});
+    g.cfg.self=wolf;g.run(900);check(p.getIds()==wolf,"second save not dressed");
+    put(p.actor,0x14,0x11u);g.run(610);
+    p.set(bath);put(p.actor,0x14,0x13u);g.cfg.self=follow;g.run(880);
+    check(p.getIds()==bath && g.clean() && v.original==bath,"replacement model inherited old baseline");
+    passed("mixed preview, new record and changed models do not inherit undo");
+
+    auto rejected=[&](const char* label){
+        auto count=g.calls.size();
+        g.run(620);
+        check(g.view.self<0 && g.calls.size()==count && g.clean(),label);
+    };
+    g.cfg.self=wolf;
+    auto before=g.scheduler.capture[0].owner;
+    put(window,0x14,3u);put(second,0x14,0u);
+    check(!ownerCurrent(before),"previous title registration survived hide");
+    rejected("title screen");
+    put(window,0x14,0x13u);
+    put(window,0,g.base+0x3487748);rejected("wrong window class");
+    put(window,0,g.base+0x3487740);put(gui,0x26c,4097u);rejected("oversize GUI");
+    put(gui,0x26c,32u);rejected("count > capacity");
+    put(gui,0x26c,256u);put(gui,0x278,P{});rejected("missing GUI table");
+    put(gui,0x278,address(table));put(table,21*8,P{});rejected("missing registration");
+    put(table,31*8,address(window));
+    put(p.actor,0x14,3u);rejected("actor not on the selection stage");
+    put(p.actor,0x14,0x13u);put(p.ctrl,0x60,address(g.players[9].actor));
+    rejected("controller belongs to another hunter");
+    put(p.ctrl,0x60,address(p.actor));
+    p.busy(true);auto n=g.calls.size();g.run(700);
+    check(g.calls.size()==n && v.loading,"busy preview dispatch");
+    p.busy(false);g.run(940);
+    check(p.getIds()==wolf && v.finished==31 && g.calls.size()==n+5,"moved window not reacquired");
+    passed("title, invalid GUI, changed registration, invalid controller, loading");
+    // Both save and gameplay views may still point at the same actor.
+    auto preview=g.scheduler.capture[0].owner;
+    put(g.manager,0x50,address(p.actor));
+    check(!ownerCurrent(preview),"preview retained priority over gameplay");
+    g.cfg.self=follow;g.cfg.peers=follow;g.run(700);
+    check(v.local && g.view.scene!=SceneKind::Preview && g.view.rows[9].generation &&
+          g.clean() && p.getIds()==wolf && v.original==wolf,"preview state leaked into gameplay");
+    g.request(wolf);g.run(620);
+    check(g.players[9].getIds()==wolf && p.getIds()==wolf,"gameplay peer policy did not return");
+    passed("real hunter takes priority, preview lease discarded, peer rules resume");
+    // Hiding the avatar between two expensive native calls stops the
+    // unfinished batch immediately, including accessory refreshes.
+    g.reset(wolf);g.helm=true;g.slow=true;g.cfg.self=bath;
+    put(g.manager,0x50,P{});put(p.actor,0x14,0x13u);
+    g.onFace=[](Hunter& h){put(h.actor,0x14,0x11u);};
+    g.stable();g.run(1320);
+    check(g.view.self<0 && g.clean() && g.calls.size()==1 && g.extra==1,
+          "stale call after save preview hid during equip");
+    passed("preview hidden mid-batch prevents further accessory and armor dispatches");
+    put(g.globals,0x51c4640,P{});g.me=prior;g.reset();
+}

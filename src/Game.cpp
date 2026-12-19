@@ -128,6 +128,20 @@ void updateLoadedPeers() {
     static auto* files=new hot::Directory;
     files->poll(now,[&](std::string path){hot::cycle().mark(std::move(path),now);});
     auto views=schedule.poll(base,*config,batch);
+    // Log only preview transitions; never log the save name or token.
+    static uint64_t previewGeneration{};
+    static unsigned previewStatus{};
+    if(views.scene==SceneKind::Preview && views.self==0){
+        const auto& v=views.rows[0];
+        const unsigned status=v.failed?2u:v.finished==fullOutfit?1u:0u;
+        if(previewGeneration!=v.generation || previewStatus!=status){
+            log("save preview ready="+std::to_string(std::popcount(v.finished))+
+                "/5 failed="+std::to_string(v.failed));
+            previewGeneration=v.generation;previewStatus=status;
+        }
+    }else if(previewGeneration){
+        log("save preview ended");previewGeneration=0;previewStatus=0;
+    }
     managed.store(schedule.managed,std::memory_order_relaxed);
     hunter::updateVariants(base,schedule.capture,views);
     if(panelShown.load(std::memory_order_relaxed)){

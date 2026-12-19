@@ -14,6 +14,40 @@ struct Scheduler {
     Time next{},noScene{},fastUntil{};
     Owner previousLocal{};
     int previousIndex{-1},stage{-1};
+
+    // The title reuses a dressed avatar on empty -> occupied. Retain only
+    // verified undo IDs, never the dispatch queue or a live roster entry.
+    // Saved addresses are equality witnesses and never dereferenced.
+    struct PreviewUndo {
+        Owner owner{};
+        Part worn[5]{};
+        Slots originals=follow;
+        void remember(const State& a){
+            *this={};
+            if(!a.owner.token || !a.active() || a.view.unreadable ||
+               a.view.ready!=fullOutfit || a.view.finished!=fullOutfit)return;
+            for(int i=0;i<5;i++){
+                auto& l=a.lease[i];
+                if(l.pending || (l.held && a.last[i].id!=l.owned))return;
+                worn[i]=a.last[i];
+                if(l.held)originals[i]=l.original;
+            }
+            owner=a.owner;
+        }
+        void resume(State& a,const Observation& o,Time now){
+            if(!owner.actor)return;
+            if(o.owner!=owner){owner={};return;}
+            if(o.busy || o.mask!=fullOutfit)return;
+            owner={};
+            for(int i=0;i<5;i++)
+                if(a.lease[i].held || !worn[i].sameMount(o.parts[i]) ||
+                   worn[i].metadata()!=o.parts[i].metadata())return;
+            for(int i=0;i<5;i++)if(originals[i]>=0){
+                auto& l=a.lease[i];
+                l.held=true;l.original=originals[i];l.owned=o.parts[i].id;l.nativeAt=now;
+            }
+        }
+    } undo;
     void forget(int k) {
         auto& a=entries[k];
         if(!a.generation)return;
@@ -36,13 +70,16 @@ struct Scheduler {
     }
     bool read(Addr base,Time now,int& local,bool helmFace) {
         Scene here{};
-        auto valid=readScene(base,&here);
+        auto valid=readScene(base,&here,true);
         capture={};
         if(valid!=Presence::Present){
-            if(valid==Presence::Empty && (!here.manager || !here.roster || !here.local))clear();
+            if(scene.preview())undo.remember(entries[0]);
+            if(scene.preview() || valid==Presence::Empty)clear();
+            if(here.local || here.roster!=undo.owner.scene.roster || here.manager!=undo.owner.scene.manager)undo.owner={};
             return false;
         }
-        auto area=stageId(base);
+        if(!here.preview())undo.owner={};
+        auto area=here.preview()?-1:stageId(base);
         if(scene!=here || (stage>0 && area>0 && area!=stage)){clear();scene=here;}
         if(area>0)stage=area;
         unsigned duplicates=0;
@@ -72,6 +109,7 @@ struct Scheduler {
                 a.lost=0;
             }
         }
+        if(here.preview())undo.resume(entries[0],capture[0],now);
         return true;
     }
     RosterView poll(Addr base,const Rules& cfg,Batch& batch) {
@@ -89,7 +127,7 @@ struct Scheduler {
             next=batch.now+(batch.now-noScene<lossGrace?75:260);
             return result;
         }
-        result.self=local;result.scene=stageKind(stage);
+        result.self=local;result.scene=scene.preview()?SceneKind::Preview:stageKind(stage);
         auto prepare=[&](int k) {
             auto& a=entries[k];auto& c=capture[k];
             if(c.presence!=Presence::Present)return;

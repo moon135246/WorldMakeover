@@ -19,6 +19,12 @@
 | [PanelHub.h](../src/PanelHub.h)、[PanelService.h](../src/PanelService.h)、[Panel.cpp](../src/Panel.cpp) | Hub 注册和注销、独立入口、页面生命周期 |
 | [HubWardrobe.h](../src/HubWardrobe.h)、[WardrobeView.h](../src/WardrobeView.h)、[PanelArt.h](../src/PanelArt.h) | 界面布局、绘制与部位点击 |
 
+## 选档时的本机外观
+
+正式猎人存在时优先按正常名册换装。只有换装调度器可以在正式猎人缺席时识别存档预览。它在有上限的 GUI 名册中按类型寻找可见的选档窗口，核对首行预览猎人的可见标记、控制器、工作对象和装配归属，然后应用本机规则。选档页的名册首行对应当前预览模型，与存档序号无关。队友规则和 NPC 借脸不会使用这个模型。
+
+空栏和标题画面可能保留完整模型。预览隐藏后停止装配，清理当前目标与待处理请求。仅在同一预览身份、五件模型和原生字段仍一致时，才恢复已确认的原装编号供撤销。正式进场后丢弃预览记录。此路径没有写入存档数据的操作。
+
 ## HelmFace 的头部识别
 
 MHWI-HelmFace 可把头盔模型挂到猎人的脸部槽，头盔槽只保留 `pl\HelmFace\empty_helm`。此时 [HunterRead.h](../src/HunterRead.h) 从头盔槽读取装备编号，从同一控制器的脸部槽读取实际模型。两个挂件、所属角色、模型路径、骨架和网格都通过核对后，头部才能就绪。仅有占位件或脸部仍是上套模型时继续等待。

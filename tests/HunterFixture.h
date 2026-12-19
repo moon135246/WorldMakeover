@@ -97,7 +97,7 @@ struct Hunter {
 struct Call {int seat,part,id;Time now;};
 struct Game {
     inline static Game* active=nullptr;
-    Bytes globals=Bytes(0x50139b0),manager=Bytes(0x60),roster=Bytes(0x7500);
+    Bytes globals=Bytes(0x51c4650),manager=Bytes(0x60),roster=Bytes(0x7500);
     P base=address(globals);
     std::array<Hunter,16> players{};
     int me=3;
