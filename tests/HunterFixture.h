@@ -109,11 +109,12 @@ struct Game {
     RosterView view;
     int peak{};
     bool helm{},slow{};
+    void (*onFace)(Hunter&){};
     Game(){active=this;reset();}
     static size_t row(int k){return 0x40+k*0x740;}
     void reset(Slots mine=bath){
         scheduler.clear();scheduler.next=0;scheduler.cursor=0;
-        cfg={};view={};peak=0;calls.clear();extra=0;now+=1500;helm=slow=false;
+        cfg={};view={};peak=0;calls.clear();extra=0;now+=1500;helm=slow=false;onFace=nullptr;
         hunterViews.store({});prioritySeat=-1;rescanHunters=true;panelShown=false;
         std::fill(roster.begin(),roster.end(),uint8_t{});
         put(globals,0x50139a0,address(manager));put(globals,0x500eca0,address(roster));
@@ -146,9 +147,11 @@ struct Game {
         }
         throw std::runtime_error("unknown controller");
     }
-    static void accessoryCall(P,int part,int){
+    static void accessoryCall(P ctrl,int part,int){
         check(part==6 || part==7,"bad accessory");
         ++active->extra;
+        if(part==7 && active->onFace)for(auto& p:active->players)
+            if(address(p.ctrl)==ctrl){active->onFace(p);break;}
     }
     void scan(){
         lastScan=now;

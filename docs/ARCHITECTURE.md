@@ -19,6 +19,12 @@
 | [PanelHub.h](../src/PanelHub.h)、[PanelService.h](../src/PanelService.h)、[Panel.cpp](../src/Panel.cpp) | Hub 注册和注销、独立入口、页面生命周期 |
 | [HubWardrobe.h](../src/HubWardrobe.h)、[WardrobeView.h](../src/WardrobeView.h)、[PanelArt.h](../src/PanelArt.h) | 界面布局、绘制与部位点击 |
 
+## HelmFace 的头部识别
+
+MHWI-HelmFace 可把头盔模型挂到猎人的脸部槽，头盔槽只保留 `pl\HelmFace\empty_helm`。此时 [HunterRead.h](../src/HunterRead.h) 从头盔槽读取装备编号，从同一控制器的脸部槽读取实际模型。两个挂件、所属角色、模型路径、骨架和网格都通过核对后，头部才能就绪。仅有占位件或脸部仍是上套模型时继续等待。
+
+普通头盔仍走原路径。已由 HelmFace 接管的脸不再套用本机猎人借脸规则。换装、撤销继续使用头盔编号，检查显隐和热加载时使用实际模型。相关离线用例见 [test_face_helm.inl](../tests/test_face_helm.inl)。
+
 ## 运行中的装备更新与眼型查询
 
 - [HotFiles.h](../src/HotFiles.h) 负责发现装备文件变动。列表按性别、件位刷新已安装标记、预设和形态键信息，独立于角色是否正在穿戴该件。

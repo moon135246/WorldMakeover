@@ -158,7 +158,7 @@ inline void observe(State& a,const Observation& o,const Slots& policy,Time now) 
             if(!v.sex)v.sex=p.path[3];
         }
         if(!o.busy && o.mask==fullOutfit && p.ready) {
-            if(!a.previousAt || !a.last[i].sameResource(p) || a.last[i].metadata()!=p.metadata()){
+            if(!a.previousAt || !a.last[i].sameMount(p) || a.last[i].metadata()!=p.metadata()){
                 a.settle=now;a.equal&=~bit;
             }else a.equal|=bit;
         }

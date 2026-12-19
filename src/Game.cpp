@@ -75,7 +75,7 @@ void mesh::collectHunters(mesh::Groups& groups) {
             // Keep an unready holder visible to the drain logic. Never use
             // that observation to issue equipment or confirm a repair.
             mesh::Holder h{o.owner.local()?mesh::Kind::Self:mesh::Kind::Peer,n,a.generation,
-                o.owner.actor,p.unit,p.pose,p.chain,o.owner,p.id,p.equip,p.layer,a.view.policy[n]};
+                o.owner.actor,p.unit,p.pose,p.chain,o.owner,p.id,p.equip,p.layer,a.view.policy[n],p.helm};
             mesh::add(groups,p.path,p.resource,h);
             if(!(a.view.ready&(1u<<n)) || !(a.view.finished&(1u<<n)) ||
                (!o.owner.local() && !o.owner.token))groups[p.resource].path.clear();
@@ -94,6 +94,8 @@ std::vector<hunter::FacePeer> hunter::facePeers(const Rules& config) {
            o.presence!=Presence::Present || o.busy || o.owner.local() || !o.owner.token ||
            !followsFace(a.view,config.peerFace,personalFace(i,a.generation)) ||
            !ownerCurrent(o.owner) || workBusy(o.owner))continue;
+        // A face-mounted helmet already owns the face, even without an EVHL.
+        if(o.parts[0].helm.stub)continue;
         bool hair=true,allow=true;
         for(int n=0;n<5;n++){
             const auto& part=o.parts[n];
@@ -139,7 +141,7 @@ void updateLoadedPeers() {
             for(int n=0;n<5;n++){
                 const auto& p=o.parts[n];
                 if(p.ready && hunter::partCurrent(o.owner,n,p))
-                    who.pieces[n]={p.unit,p.resource,p.path,validCtc(n==1?o.owner.actor:p.unit,n==1?0xe8a8:0x748)};
+                    who.pieces[n]={p.unit,p.resource,p.path,!p.helm.stub && validCtc(n==1?o.owner.actor:p.unit,n==1?0xe8a8:0x748)};
             }
         }
     }

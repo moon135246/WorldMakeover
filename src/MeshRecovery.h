@@ -14,6 +14,7 @@ struct Holder {
     Addr actor{},unit{},pose{},chain{};
     hunter::Owner owner{};
     int id{-1},equip{-1},layer{-1},policy{-1};
+    hunter::HelmMount helm{};
     bool operator==(const Holder&)const=default;
     bool hunter()const {return kind==Kind::Self || kind==Kind::Peer;}
 };
@@ -62,7 +63,7 @@ struct Plan {
             if(!p.ready || p.equip!=h.equip || p.layer!=h.layer)continue;
             if(p.id==neutral){started=true;return int(h.slot);}
             if(p.id==h.id && p.unit==h.unit && p.resource==group.model && p.pose==h.pose &&
-               p.chain==h.chain && group.path==p.path)return int(h.slot);
+               p.chain==h.chain && p.helm==h.helm && group.path==p.path)return int(h.slot);
         }
         return -1;
     }

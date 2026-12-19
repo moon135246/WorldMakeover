@@ -34,7 +34,7 @@ struct Scheduler {
         a.view.queried=a.view.hidden=a.view.partial=a.view.verified=0;
         a.resetStability();
     }
-    bool read(Addr base,Time now,int& local) {
+    bool read(Addr base,Time now,int& local,bool helmFace) {
         Scene here{};
         auto valid=readScene(base,&here);
         capture={};
@@ -59,7 +59,7 @@ struct Scheduler {
             for(int k=0;k<16;k++)forget(k);
         }
         previousLocal=capture[local].owner;previousIndex=local;
-        for(auto& c:capture)readOutfit(c);
+        for(auto& c:capture)readOutfit(c,helmFace);
         if(capture[local].presence!=Presence::Present || !ownerCurrent(previousLocal))return false;
         noScene=0;
         for(int k=0;k<16;k++){
@@ -76,7 +76,7 @@ struct Scheduler {
     }
     RosterView poll(Addr base,const Rules& cfg,Batch& batch) {
         RosterView result;int local=-1;
-        if(!read(base,batch.now,local)){
+        if(!read(base,batch.now,local,batch.helmFace)){
             // A scene may disappear mid-drain. Never leave NPCs deferred
             // indefinitely when no hunter is available to drive the pass.
             if(hot::cycle().start)hot::cycle().step(batch.now,false,false);
