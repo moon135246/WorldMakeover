@@ -134,4 +134,4 @@
 
 反馈时请说明游戏和插件版本、打开方式、目标编号、套装及部位、复现步骤。请隐去玩家姓名、账号和聊天内容。
 
-作者为明月别枝(moon)。原创代码和原创文档采用 [MIT License](LICENSE)。适用范围见[许可说明](LICENSE_STATUS.md)。
+作者为明月别枝(moon)。原创代码和原创文档采用 [GPL-3.0-only](LICENSE)（仅限 GNU GPL 第 3 版）。适用范围见[许可说明](LICENSE_STATUS.md)。
