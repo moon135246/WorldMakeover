@@ -3,7 +3,7 @@
 // Single source for the Hub, log, Windows version resource and release tooling.
 #define WMP_MAJOR 1
 #define WMP_MINOR 1
-#define WMP_PATCH 1
+#define WMP_PATCH 2
 
 #define WMP_STR_IMPL(n) #n
 #define WMP_STR(n) WMP_STR_IMPL(n)
