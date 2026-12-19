@@ -1,7 +1,9 @@
 #include "Makeover.h"
 #include "NpcPose.h"
 #include "MeshWatch.h"
+#include "HotReload.h"
 #include "FacePeers.h"
+#include "EffectiveFace.h"
 #include "NpcVariants.h"
 #include "WorldDiffParts.h"
 namespace wm::hunter {void appendParts(parts::Batch&,ULONGLONG);}
@@ -147,6 +149,26 @@ struct Outfit {
         }
     }
 };
+// Match original paths, including legacy private WDP aliases. Release
+// each registered child at most once, even across repeated refresh passes.
+template<class Release>
+bool drainChanged(hot::Cycle& cycle,std::unique_ptr<Outfit>& current,
+                  const std::vector<std::string>& sources,ULONGLONG now,Release release){
+    if(!cycle.start)return false;
+    auto affected=[&](const auto& paths){
+        return std::any_of(paths.begin(),paths.end(),[&](const auto& p){return cycle.blocks(p);});
+    };
+    if(!affected(sources) && (!current || !affected(current->sources)))return false;
+    if(current){
+        for(size_t i=0;i<current->count();++i){
+            if(!current->unit(i) || !cycle.blocks(current->sources[i]))continue;
+            release(*current,i);cycle.released(now);
+        }
+        // Show the original when the entire replacement is detached.
+        if(current->released==((1u<<current->count())-1u))current.reset();
+    }
+    return true;
+}
 // Stage all changed slots first. On failure the old outfit is still intact,
 // including the original registered references and live physics controllers.
 template<class Create>
@@ -470,7 +492,10 @@ void refresh() {
     std::set<Address> present;
     std::string previewBody;
     const auto now=GetTickCount64();
-    inspectEquipment(now);
+    // A readback from a retired resource must not be paired with a
+    // post-reload model which happens to have the same address.
+    if(hot::cycle().start)mesh::watch().records.clear();
+    else inspectEquipment(now);
     static auto* prefetch=new BathStage;
     prefetch->begin(resources);
     bool bodyReady=false,armReady=false;
@@ -557,6 +582,11 @@ void refresh() {
             for(size_t i=0;i<sources.size();i++) {
                 const auto& path=sources[i];
                 auto part=npcVariant(path);
+                // Until the switch, keep the mask, EVHL and face decision
+                // belonging to the mounted model, not the replacement file.
+                if(current && current->count()==sources.size() && current->unit(i) &&
+                   current->sources[i]==path && hot::matches(hot::cycle().dirty,path))
+                    part=current->parts[i]->variant;
                 looks[i]=part.look;
                 desired.push_back(part.model.empty()?path:part.model);
                 if(part.state==VariantState::Matched) state.matched|=1u<<i;
@@ -586,6 +616,9 @@ void refresh() {
                         current->releaseSlot(i);
                 }
             }
+            bool reloading=drainChanged(hot::cycle(),current,sources,now,
+                [](Outfit& outfit,size_t i){outfit.releaseSlot(i);});
+            if(reloading){waiting=true;retries.erase(u);}
             const bool needLoad=!current || current->sources!=sources || current->modelPaths!=desired;
             bool deferred=false;
             if(!waiting && !pending && needLoad && identity.rig.ready()) {
@@ -688,7 +721,7 @@ void refresh() {
             } else if(pending) result=L"正在读取部件差分…";
             else result=retries.contains(u)?L"部件或骨架不可用，保留原装":L"在场 · 等待骨架就绪";
             if(deferred)result=L"正在准备浴场模型…";
-            if(waiting)result=L"正在重新载入异常部件…";
+            if(waiting)result=reloading?L"正在重新加载外观…":L"正在重新载入异常部件…";
             report();
         }
     }
@@ -727,7 +760,9 @@ void move(Address main) {
     static ULONGLONG next{};
     auto now=GetTickCount64();
     updateLoadedPeers();
-    if(npcVariantsChanged() || now>=next) {
+    portrait::pruneEyes();
+    if(npcVariantsChanged() || now>=next || hot::cycle().npcWake) {
+        hot::cycle().npcWake=false;
         next=now+(parts::connected.load()?90:150);
         refresh();
     }
@@ -768,6 +803,7 @@ bool installNpcRuntime(uintptr_t base) {
         if(hook) physicsHook=std::move(*hook);
     }
     log(portrait::install()?"Hunter face enabled":"Hunter face unavailable; preserving native appearance");
+    log(portrait::evaluationHook?"EffectiveFace V1 active":"EffectiveFace V1 unavailable");
     log(physicsHook ? "NPC extended CTC enabled" : "NPC extended CTC unavailable; native range only");
     return true;
 }

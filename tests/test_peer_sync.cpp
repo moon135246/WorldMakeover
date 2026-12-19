@@ -69,6 +69,10 @@ int wmain(int argc,wchar_t** argv)try {
     check(again && !shows(),"same bytes saved with a new revision must use this session's working rules");
     check(again->serial==firstSerial,"preset changed serial");
     passed("same payload saved in session");
+    hot::invalidate({R"(pl\f_equip\pl106_0000\wst\)"});
+    auto reloaded=update();
+    check(reloaded && reloaded->serial!=firstSerial && !shows(),"new resource reuses addresses and mask");
+    passed("hot reload renews registration even with identical runtime addresses");
     save("WorldDiffProfile 144\n");update();check(!shows(),"partial write lost last valid state");
     passed("incomplete file keeps previous verified state");
     save(preset(false));update();check(shows(),"restore");

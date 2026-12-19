@@ -234,7 +234,7 @@ inline void maintain(State& a,const Observation& o,const HunterView* self,Batch&
                 // the loader is busy, or front/back references differ.
                 auto& p=o.parts[i];
                 bool stale=p.id==l.issued && matchesPiece(armorId(i,l.before),i,p.path);
-                if(stale && (v.failed&bit) && b.now>=l.retryAt && !o.busy &&
+                if(stale && !(v.waiting&bit) && (v.failed&bit) && b.now>=l.retryAt && !o.busy &&
                    (o.mask|bit)==fullOutfit && saneMeta(i,p) &&
                    (p.metadata()<0 || p.metadata()==l.original) &&
                    (o.owner.local() || o.owner.token || p.metadata()>=0) &&
@@ -303,7 +303,11 @@ inline void maintain(State& a,const Observation& o,const HunterView* self,Batch&
         // If the actual native asset is already correct, do not claim it.
         // Aliases are equivalent for equipping, but restore must be exact.
         if(wanted==current || (!restore && sameSeries(i,wanted,current))) {
-            if(restore){release(l);v.restoring&=~bit;}
+            // Returning from a reload to a fixed ID which is itself the
+            // native choice must not leave a synthetic override behind.
+            if(restore || (l.held && !l.pending && current==l.original && current==meta)){
+                release(l);v.restoring&=~bit;
+            }
             if(!unsupported)v.finished|=bit;
             continue;
         }

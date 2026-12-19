@@ -8,7 +8,8 @@
 namespace wm {
 fs::path nativeRoot, settingsDir;
 std::vector<std::string> npcBodies;
-std::vector<Donor> donors;
+static std::atomic<DonorSnapshot> publishedDonors;
+DonorSnapshot donorSnapshot(){return publishedDonors.load();}
 std::atomic<std::shared_ptr<const Rules>> rules;
 std::atomic<bool> hunterReady{}, npcReady{};
 std::atomic<unsigned> localTicks{}, swaps{}, npcLoads{};
@@ -69,11 +70,6 @@ bool npcId(const std::string& id) {
 bool Donor::complete() const {
     return suit && std::none_of(pieces.begin(),pieces.end(),[](const auto& p){return p.empty();});
 }
-const Donor* findDonor(const std::string& key) {
-    auto it=std::lower_bound(donors.begin(),donors.end(),key,
-        [](const Donor& d,const std::string& k){return d.path<k;});
-    return it!=donors.end() && it->path==key ? &*it : nullptr;
-}
 const NpcRule* npcRule(const Rules& config,const std::string& id,const std::string& body) {
     if(id=="npc002" && config.splitHandler && !config.handlerOutfits.empty()) {
         auto slot=config.handlerOutfits.find(body);
@@ -85,13 +81,14 @@ const NpcRule* npcRule(const Rules& config,const std::string& id,const std::stri
     return shared==config.npc.end()?nullptr:&shared->second;
 }
 std::vector<std::string> npcSources(const NpcRule& rule) {
-    auto base=findDonor(rule.base);
+    auto current=donorSnapshot();
+    auto base=findDonor(current,rule.base);
     if(!base) return {};
     if(!base->suit) return {base->path};
     if(!base->complete()) return {};
     std::vector<std::string> paths(base->pieces.begin(),base->pieces.end());
     for(size_t i=0;i<paths.size();i++) if(!rule.overrides[i].empty()) {
-        auto part=findDonor(rule.overrides[i]);
+        auto part=findDonor(current,rule.overrides[i]);
         if(!part || !part->suit || part->pieces[i].empty()) return {};
         paths[i]=part->pieces[i];
     }
@@ -132,7 +129,7 @@ bool chooseHunter(Slots& slots,const Suit& suit,int slot) {
     return true;
 }
 static void catalog() {
-    donors.clear();npcBodies.clear();
+    DonorIndex base; npcBodies.clear();
     auto npc=nativeRoot/L"npc";
     std::error_code ec;
     for (fs::recursive_directory_iterator it(npc,fs::directory_options::skip_permission_denied,ec),end;
@@ -145,29 +142,60 @@ static void catalog() {
         for(wchar_t c:relative) key.push_back(static_cast<char>(c));
         if (!npcBody(key)) continue;
         npcBodies.push_back(key);
-        if (completeBody(stem)) donors.push_back({key,npcLabel(key)});
+        if (completeBody(stem))base.emplace(key,std::make_shared<const Donor>(Donor{key,npcLabel(key)}));
     }
     std::sort(npcBodies.begin(),npcBodies.end());
     npcBodies.erase(std::unique(npcBodies.begin(),npcBodies.end()),npcBodies.end());
-    for (auto& suit:suits) for (auto sex:{"f","m"}) {
-        std::string model=suit.model;
-        std::string key="pl\\"+std::string(sex)+"_equip\\"+model+"\\body\\mod\\"+sex+"_body"+model.substr(2);
-        if (completeBody(nativeRoot / key))
-            donors.push_back({key,std::wstring(sex[0]=='f'?L"女装胸部  ":L"男装胸部  ")+suit.name+L"  "+wide(model)});
-        Donor set{"set:"+std::string(sex)+":"+model,
-            std::wstring(sex[0]=='f'?L"女装整套  ":L"男装整套  ")+suit.name+L"  "+wide(model),{},&suit};
-        for(size_t i=0;i<set.pieces.size();i++) {
-            auto part=partKeys[i];
-            std::string piece="pl\\"+std::string(sex)+"_equip\\"+model+"\\"+part+"\\mod\\"+sex+"_"+part+model.substr(2);
-            // Loose mods may even supply a part missing from the armor table.
-            // Other paths must pass the live game's packed-resource check.
-            if(fs::is_regular_file(nativeRoot/(piece+".mod3"),ec)) set.installed|=1u<<i;
-            else if(suit.ids[i]<0) continue;
-            set.pieces[i]=std::move(piece);
+    publishedDonors.store(std::make_shared<const DonorIndex>(std::move(base)));
+    refreshEquipment();
+}
+// Startup and the panel worker are the only writers. Enumerate installed
+// directories first: a normal refresh does not stat 2,680 absent models.
+DonorSnapshot refreshEquipment() {
+    auto old=donorSnapshot();
+    auto fresh=std::make_shared<DonorIndex>();
+    if(old)for(const auto& [key,d]:*old)if(key.starts_with("npc\\"))fresh->emplace(key,d);
+    for(char sex:{'f','m'}){
+        const auto folder=nativeRoot/"pl"/(sex=='f'?"f_equip":"m_equip");
+        std::set<std::string> folders;
+        std::error_code ec;
+        for(fs::directory_iterator it(folder,ec),end;!ec && it!=end;it.increment(ec)){
+            auto name=it->path().filename().wstring();
+            if(name.size()!=10 || _wcsnicmp(name.c_str(),L"pl",2) || name[5]!=L'_' ||
+               name.find_first_not_of(L"0123456789",2)!=5 || name.find_first_not_of(L"0123456789",6)!=name.npos)continue;
+            std::string model="pl";
+            for(size_t i=2;i<name.size();++i)model+=static_cast<char>(name[i]);
+            folders.insert(std::move(model));
         }
-        donors.push_back(std::move(set));
+        // A temporarily inaccessible directory is not a mass uninstall.
+        if(ec && ec!=std::errc::no_such_file_or_directory && old && old->contains("set:f:"+std::string(suits[0].model)))return old;
+        for(const auto& suit:suits){
+            std::string key=std::string("set:")+sex+":"+suit.model;
+            auto previous=findDonor(old,key);
+            unsigned mask=0;
+            if(folders.contains(suit.model)){
+                for(int i=0;i<5;i++){
+                    auto path=armorPath(suit.model,i,sex);
+                    if(fs::is_regular_file(nativeRoot/(path+".mod3"),ec))mask|=1u<<i;
+                    else if(ec && ec!=std::errc::no_such_file_or_directory && previous)mask|=previous->installed&(1u<<i);
+                    if(i!=1 || !(mask&2) || !completeBody(nativeRoot/path))continue;
+                    auto single=findDonor(old,path);
+                    if(!single)single=std::make_shared<const Donor>(Donor{path,
+                        std::wstring(sex=='f'?L"女装胸部  ":L"男装胸部  ")+suit.name+L"  "+wide(suit.model)});
+                    fresh->emplace(path,std::move(single));
+                }
+            }
+            if(previous && previous->installed==mask){
+                fresh->emplace(key,std::move(previous));continue;
+            }
+            Donor set{key,std::wstring(sex=='f'?L"女装整套  ":L"男装整套  ")+suit.name+L"  "+wide(suit.model),{},&suit,mask};
+            for(int i=0;i<5;i++)if(suit.ids[i]>=0 || (mask&(1u<<i)))set.pieces[i]=armorPath(suit.model,i,sex);
+            fresh->emplace(key,std::make_shared<const Donor>(std::move(set)));
+        }
     }
-    std::sort(donors.begin(),donors.end(),[](auto& a,auto& b){return a.path<b.path;});
+    if(old && *old==*fresh)return old;
+    publishedDonors.store(fresh);
+    return fresh;
 }
 static bool validID(int part,int id) {
     return id==-1 || armorId(part,id)!=nullptr;

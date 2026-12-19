@@ -192,5 +192,28 @@ int wmain(int argc,wchar_t** argv)try{
     reboot.poll({path},3450,nullptr,{});
     check(reboot.watched.at(path).value.state==VariantState::Original,"deleted preset restores native");
     check(geometry(readTables(model,raw.size())).stamp==geometry(raw).stamp,"source untouched");
+    // An installer can preserve size, mtime, all row headers and preset.
+    put(normal);beginVariantSession();
+    Watcher fresh;fresh.poll({path},4000,nullptr,{});
+    auto first=fresh.watched[path].value.model;
+    auto stamp=fs::last_write_time(model);
+    auto changed=raw;changed[240]=11;writeModel(model,changed);fs::last_write_time(model,stamp);
+    auto refresh=[&](ULONGLONG t){
+        hot::invalidate({R"(pl\f_equip\pl105_0000\body\)"});
+        fresh.poll({path},t,nullptr,{});
+        return fresh.watched[path].value.model;
+    };
+    auto second=refresh(4200);
+    check(!first.empty() && !second.empty() && first!=second,"same metadata MOD3 invalidates private path");
+    auto mat=nativeRoot/(path+".mrl3");
+    writeModel(mat,Bytes(256,1));auto third=refresh(4400);
+    auto when=fs::last_write_time(mat);
+    writeModel(mat,Bytes(256,2));fs::last_write_time(mat,when);
+    auto fourth=refresh(4600);
+    check(!third.empty() && !fourth.empty() && third!=fourth,"same metadata MRL3 invalidates private path");
+    auto dest=nativeRoot/(fourth+".mod3");
+    writeModel(dest,Bytes(raw.size(),0));auto again=refresh(4800);
+    std::ifstream reopened(dest,std::ios::binary);
+    check(again==fourth && reopened.get()=='M',"repair damaged same-size cached model");
     return 0;
 }catch(...){std::cerr<<"FAIL NPC preset synchronization\n";return 1;}

@@ -10,7 +10,7 @@ World Makeover 的原创代码及原创文档采用 MIT 许可。项目作者为
 | [Zydis 4.1.0](https://github.com/zyantific/zydis/tree/569320ad3c4856da13b9dbf1f0d9e20bda63870e) | SafetyHook 使用的指令解码库 | [MIT](licenses/LICENSE.Zydis) |
 | [Zycore](https://github.com/zyantific/zycore-c/tree/74620eefd233bec20daeb66e78e744ff06e273b7) | 随 Zydis 合并源码提供 | [MIT](licenses/LICENSE.Zycore) |
 | [ArmorVariantManager-World](https://github.com/moon135246/ArmorVariantManager-World) | 中文套装目录来源，角色识别和已保存预设的兼容参考 | [MIT](licenses/WorldDiff-LICENSE.txt) |
-| World ShapeKeySystem | 只读查询角色和形态键所用的可选 ABI 头文件 | [MIT](licenses/WorldShapeKeys-LICENSE.txt) |
+| World ShapeKeySystem | 角色、形态键查询及猎人眼型只读快照的可选 ABI 头文件 | [MIT](licenses/WorldShapeKeys-LICENSE.txt) |
 | [World Plugin Hub](https://github.com/moon135246/WorldPluginHub) | 原生插件接口头文件，ABI v1 | [MIT](licenses/WorldPluginHub-LICENSE.txt) |
 
 SafetyHook 和 Zydis 使用各自发行版的合并源码。版本、来源及校验值保存在源码仓库的 `third_party/safetyhook/dependency-lock.json`。本插件不包含 WorldDiff 或 World Plugin Hub 的 DLL。

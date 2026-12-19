@@ -271,7 +271,7 @@ struct Surface {
             break;
         case Hit::Switch:switchPane(!details);break;
         case Hit::Close:hide();break;
-        case Hit::Category:v.tab=Tab(c.at);fillRows(true);break;
+        case Hit::Category:v.tab=Tab(c.at);service.refresh();fillRows(true);break;
         case Hit::Gender:if(v.tab!=Tab::Singles) {v.male=c.at!=0;fillRows(true);}break;
         case Hit::Search:SetFocus(filter);break;
         case Hit::Clear:SetWindowTextW(filter,L"");SetFocus(filter);break;

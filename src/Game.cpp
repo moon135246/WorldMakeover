@@ -121,6 +121,10 @@ void updateLoadedPeers() {
     hunter::Batch batch{now};
     batch.equip=setArmor;batch.extra=setAccessory;batch.focus=prioritySeat.exchange(-1);
     batch.helmFace=GetModuleHandleW(L"MHWI-HelmFace.dll")!=nullptr;
+    // Queue notifications on this long-lived frame thread. The read is
+    // overlapped and polled only when the roster is already being sampled.
+    static auto* files=new hot::Directory;
+    files->poll(now,[&](std::string path){hot::cycle().mark(std::move(path),now);});
     auto views=schedule.poll(base,*config,batch);
     managed.store(schedule.managed,std::memory_order_relaxed);
     hunter::updateVariants(base,schedule.capture,views);

@@ -59,7 +59,19 @@ struct Donor {
     unsigned installed{};
     bool complete() const;
 };
-const Donor* findDonor(const std::string& key);
+// Published snapshots and queued UI commands may outlive a directory scan.
+// Unchanged rows retain their identity across scans.
+using DonorRef=std::shared_ptr<const Donor>;
+using DonorIndex=std::map<std::string,DonorRef,std::less<>>;
+using DonorSnapshot=std::shared_ptr<const DonorIndex>;
+DonorSnapshot donorSnapshot();
+DonorSnapshot refreshEquipment();
+inline DonorRef findDonor(const DonorSnapshot& snapshot,std::string_view key) {
+    if(!snapshot)return {};
+    auto it=snapshot->find(key);
+    return it==snapshot->end()?DonorRef{}:it->second;
+}
+inline DonorRef findDonor(std::string_view key){return findDonor(donorSnapshot(),key);}
 const NpcRule* npcRule(const Rules& config,const std::string& id,const std::string& body);
 std::vector<std::string> npcSources(const NpcRule& rule);
 enum class EditResult { Changed, NeedSet, Unavailable, Unchanged };
@@ -68,7 +80,6 @@ void restoreNpc(Rules& config,const std::string& key);
 bool chooseHunter(Slots& slots,const Suit& suit,int slot);
 extern fs::path nativeRoot, settingsDir;
 extern std::vector<std::string> npcBodies;
-extern std::vector<Donor> donors;
 extern std::atomic<std::shared_ptr<const Rules>> rules;
 extern std::atomic<bool> hunterReady, npcReady;
 extern std::atomic<unsigned> localTicks, swaps, npcLoads;

@@ -76,6 +76,7 @@ std::pair<DWORD,DWORD> settledGuiCounts(){
     }
     throw std::runtime_error("GUI resource counts did not settle");
 }
+#include "test_hot_catalog.inl"
 void checkLifecycle(){
     HWND parent=CreateWindowExW(0,L"STATIC",L"WMP hidden test",WS_POPUP,0,0,1,1,nullptr,nullptr,module,nullptr);
     require(parent && !IsWindowVisible(parent),"hidden parent");
@@ -100,7 +101,7 @@ void checkLifecycle(){
         require(p.hosted.client.right==w && p.hosted.client.bottom==h,"page resized");
         auto oldCombo=p.hosted.combo,oldFilter=p.hosted.filter;
         require(oldCombo && oldFilter && GetParent(oldCombo)==page && !IsWindowVisible(page),"children created on hidden page");
-        if(!i) SetWindowTextW(oldFilter,L"冰狼");
+        if(!i){hotCatalog(p.hosted);SetWindowTextW(oldFilter,L"冰狼");}
         require(p.hosted.query==L"冰狼" && p.hosted.v.rows.size()==1,"real search and session");
         auto sun=GetDlgItem(page,LightId),moon=GetDlgItem(page,DarkId);
         require(sun && moon && p.hosted.themes[0]==sun && p.hosted.themes[1]==moon &&

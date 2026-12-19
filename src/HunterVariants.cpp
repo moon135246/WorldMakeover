@@ -1,3 +1,4 @@
+#include "HotFiles.h"
 #include "HunterVariants.h"
 #include "NpcVariants.h"
 #include "NpcLive.h"
@@ -49,6 +50,7 @@ struct Binding {
     bool addFilter{};
     uint64_t serial{};
     std::shared_ptr<const parts::Mask> baseline;
+    uint64_t outfit{};
 };
 struct Table {
     std::vector<Binding> items;
@@ -291,6 +293,7 @@ struct CacheEntry {
     ProfilePtr value;
     uint64_t revision{};
     Clock checked{},seen{};
+    uint64_t outfit{};
 };
 struct Reader {
     std::map<Asset,CacheEntry> cache;
@@ -307,7 +310,10 @@ struct Reader {
             if(!checked[scope])continue;
             Asset asset;
             if(!identify(c,asset))continue;
-            auto& found=cache[asset];found.seen=now;
+            auto& found=cache[asset];
+            auto version=hot::revision(c.piece.path);
+            if(found.outfit!=version){found={};found.outfit=version;}
+            found.seen=now;
             if(!found.value || found.revision!=file.revision || now-found.checked>2000){
                 auto value=snapshotProfile(c,asset,file.text,file.startup);
                 if(!value){found={};continue;}
@@ -324,6 +330,7 @@ struct Reader {
                 found.revision=file.revision;found.checked=now;
             }
             Binding b{c,asset.names,asset.materials,found.value,{},!online || c.gap};
+            b.outfit=version;
             next->items.push_back(std::move(b));
         }
         // If WorldDiff could not admit a whole remote scope, only the
@@ -336,7 +343,7 @@ struct Reader {
         for(auto& b:next->items){
             const auto& c=b.source;
             const auto* prior=last?last->find(c.piece.unit):nullptr;
-            if(prior && prior->source.same(c) && prior->names==b.names && prior->materials==b.materials &&
+            if(prior && prior->outfit==b.outfit && prior->source.same(c) && prior->names==b.names && prior->materials==b.materials &&
                prior->profile->stamp==b.profile->stamp){
                 b.serial=prior->serial;
                 if(prior->profile==b.profile && prior->addFilter==b.addFilter){

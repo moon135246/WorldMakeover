@@ -66,6 +66,7 @@ bool commonEdit(Address a,Address b) {
     return at<Address>(a,8)==at<Address>(b,8) && at<Address>(a,0x10)==at<Address>(b,0x10) &&
            at<unsigned>(a,0x114)==at<unsigned>(b,0x114);
 }
+#include "EyeCapture.inl"
 struct alignas(16) Input {
     unsigned char data[editSize];
     Address substitute(Address edit,Address donor) {
@@ -78,22 +79,32 @@ struct alignas(16) Input {
         copy(0x10c,2);copy(0x112,2);copy(0x118,8);
         return reinterpret_cast<Address>(data);
     }
-    Address select(Address edit,Address unit) {
+    Address select(Address edit,Address unit,Selection* selected=nullptr) {
+        if(selected)*selected={};
         if(!unit || edit!=unit+editOffset)return edit;
         std::shared_lock guard(drawLock);
         auto i=active.find(at<Address>(unit,0x998));
         if(i==active.end() || i->second.face.unit!=unit || !i->second.valid())return edit;
         auto from=i->second.donor.unit+editOffset;
-        return commonEdit(edit,from)?substitute(edit,from):edit;
+        if(!commonEdit(edit,from))return edit;
+        const auto& b=i->second;
+        if(selected)*selected={b.local.actor,{b.donor.unit,b.local.ctrl,b.local.token,b.generation}};
+        return substitute(edit,from);
     }
 };
 void shape(Address edit,Address unit,bool animation) {
     Input input;
-    shapeHook.original<void(*)(Address,Address,bool)>()(input.select(edit,unit),unit,animation);
+    Selection selection;
+    auto effective=input.select(edit,unit,&selection);
+    observe(true,edit,unit,effective,selection);
+    shapeHook.original<void(*)(Address,Address,bool)>()(effective,unit,animation);
 }
 void detail(Address edit,Address unit) {
     Input input;
-    detailHook.original<void(*)(Address,Address)>()(input.select(edit,unit),unit);
+    Selection selection;
+    auto effective=input.select(edit,unit,&selection);
+    observe(false,edit,unit,effective,selection);
+    detailHook.original<void(*)(Address,Address)>()(effective,unit);
 }
 bool install(){
     auto create=[](size_t off,const char* bytes,void* fn,SafetyHookInline& dst){
@@ -107,6 +118,13 @@ bool install(){
        !create(0x1cdcf80,"\x4c\x8b\xdc\x56\x57\x48\x83\xec\x58",reinterpret_cast<void*>(detail),detailHook) ||
        !shapeHook.enable())return false;
     if(!detailHook.enable()){(void)shapeHook.disable();return false;}
+    // Optional observation. A different evaluator must not break face borrowing.
+    auto calls=[](Address site,Address target){
+        return at<uint8_t>(gameBase,site)==0xe8 && site+5+at<int32_t>(gameBase,site+1)==target;
+    };
+    if(calls(0x1cdefc8,0x1cd9af0) && calls(0x1cdefd9,0x1cdcf80) && calls(0x1cdefe4,0x1cd9770) &&
+       create(0x1cdeee0,"\x40\x53\x57\x41\x57\x48\x83\xec\x20",reinterpret_cast<void*>(evaluate),evaluationHook) &&
+       !evaluationHook.enable())evaluationHook.reset();
     return available=true;
 }
 // Submit only the donor's material table (makeup, skin, eyes and hair dye).

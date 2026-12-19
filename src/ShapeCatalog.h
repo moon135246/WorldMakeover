@@ -66,9 +66,10 @@ inline Extension readExtension(std::istream& input,uintmax_t length){
 struct ShapeCache {
     struct File {fs::file_time_type time;uintmax_t bytes;Extension value;};
     std::map<std::string,File> files;
-    ShapeIndex scan(){
+    ShapeIndex scan(const DonorSnapshot& donors){
         ShapeIndex out;
-        for(auto& d:donors)if(d.suit && d.installed)for(int i=0;i<5;i++){
+        if(donors)for(auto& [_,entry]:*donors)if(entry->suit && entry->installed)for(int i=0;i<5;i++){
+            const auto& d=*entry;
             auto& path=d.pieces[i];
             if(!(d.installed&(1u<<i)) || path.empty() || out.contains(path))continue;
             auto file=nativeRoot/(path+".mod3");
@@ -86,6 +87,7 @@ struct ShapeCache {
             }
             out[path]=saved.value;
         }
+        std::erase_if(files,[&](const auto& f){return !out.contains(f.first);});
         return out;
     }
 };

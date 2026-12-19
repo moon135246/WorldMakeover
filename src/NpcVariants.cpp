@@ -1,3 +1,4 @@
+#include "HotFiles.h"
 #include "Makeover.h"
 #include "NpcVariants.h"
 #include "NpcLive.h"
@@ -331,7 +332,7 @@ bool initial(const std::string& scope,const FileTime& revision){
     return it!=initialProfiles.end() && revision.present && it->second==revision;
 }
 std::atomic<bool> refreshPending{};
-struct Revision {FileTime profile,model,material;bool enabled{},bridge{};HeadPolicy head{};bool operator==(const Revision&) const=default;};
+struct Revision {FileTime profile,model,material;bool enabled{},bridge{};HeadPolicy head{};uint64_t outfit{};bool operator==(const Revision&) const=default;};
 bool enabled(const fs::path& root) {
     std::ifstream in(root/L"Settings.cfg");if(!in)return true;
     std::string magic,tag;unsigned version;bool active;
@@ -436,8 +437,16 @@ VariantPiece render(const std::string& path,const Revision& revision,const Plan&
     const auto look=plan.info->look(mask);
     if(!hidden)return {{},VariantState::Matched,0,look};
     uint64_t digest=hashBytes(bytes.data(),bytes.size());
-    auto materialTime=revision.material.stamp.time_since_epoch().count();
-    digest=hashBytes(&materialTime,sizeof(materialTime),digest);
+    // Archive extractors often restore the original timestamps. Include
+    // the bytes we will actually publish, including an unchanged-size MRL3.
+    Bytes material;
+    if(revision.material.present){
+        require(revision.material.size && revision.material.size<=64*1024*1024);
+        material.resize(size_t(revision.material.size));
+        std::ifstream in(nativeRoot/(path+".mrl3"),std::ios::binary);
+        require(bool(in.read(reinterpret_cast<char*>(material.data()),material.size())));
+        digest=hashBytes(material.data(),material.size(),digest);
+    }
     digest=hashBytes(path.data(),path.size(),digest);
     std::ostringstream id;id<<std::hex<<std::setw(16)<<std::setfill('0')<<digest;
     // MT resource names have a fixed-sized name field. Never append the original
@@ -447,15 +456,26 @@ VariantPiece render(const std::string& path,const Revision& revision,const Plan&
     {std::lock_guard guard(companionLock);companions.try_emplace(alias,path);}
     const auto dest=nativeRoot/(alias+".mod3");
     fs::create_directories(dest.parent_path());
-    if(revision.material.present){
-        auto destMaterial=nativeRoot/(alias+".mrl3");auto srcMaterial=nativeRoot/(path+".mrl3");
-        if(!fs::exists(destMaterial))fs::copy_file(srcMaterial,destMaterial,fs::copy_options::skip_existing);
-    }
-    // A streaming load must only see complete assets.
-    if(!fs::exists(dest)||fs::file_size(dest)!=bytes.size())writeModel(dest,bytes);
+    auto publishFile=[](const fs::path& target,const Bytes& data){
+        if(fs::exists(target) && fs::file_size(target)==data.size()){
+            std::ifstream in(target,std::ios::binary);
+            std::array<unsigned char,16384> block;
+            size_t pos=0;
+            while(pos<data.size()){
+                auto n=std::min(data.size()-pos,block.size());
+                if(!in.read(reinterpret_cast<char*>(block.data()),n) ||
+                   std::memcmp(data.data()+pos,block.data(),n))break;
+                pos+=n;
+            }
+            if(pos==data.size())return;
+        }
+        writeModel(target,data);
+    };
+    if(!material.empty())publishFile(nativeRoot/(alias+".mrl3"),material);
+    publishFile(dest,bytes);
     return {alias,VariantState::Matched,hidden,look};
 }
-struct Cached {VariantPiece value{{},VariantState::Loading};ULONGLONG requested{};};
+struct Cached {VariantPiece value{{},VariantState::Loading};ULONGLONG requested{};uint64_t outfit{};};
 std::mutex cacheLock;
 std::map<std::string,Cached> cache;
 struct Watch {
@@ -466,7 +486,7 @@ struct Watch {
     Mask applied,candidate;
     VariantPiece value;
 };
-struct Update {std::string path;VariantPiece piece;};
+struct Update {std::string path;VariantPiece piece;uint64_t outfit{};};
 HeadPolicy headVeto(const std::string& path){
     if(path.find("\\helm\\")==std::string::npos)return {};
     std::ifstream file(nativeRoot/(path+".evhl"),std::ios::binary|std::ios::ate);
@@ -488,7 +508,7 @@ struct Watcher {
     ULONGLONG nextDisk{};
     bool enabledDisk=true;
     Revision revision(const std::string& path,const fs::path& preset,bool active) const {
-        return {fileTime(preset),fileTime(nativeRoot/(path+".mod3")),fileTime(nativeRoot/(path+".mrl3")),active,active && parts::supported(path),headVeto(path)};
+        return {fileTime(preset),fileTime(nativeRoot/(path+".mod3")),fileTime(nativeRoot/(path+".mrl3")),active,active && parts::supported(path),headVeto(path),hot::revision(path)};
     }
     void poll(const std::vector<std::string>& paths,ULONGLONG now,const npcLive::Shared* live,const npcLive::Local& local) {
         if(now>=nextDisk){enabledDisk=enabled(root);nextDisk=now+90;}
@@ -526,7 +546,7 @@ struct Watcher {
                         piece.baseline=std::make_shared<const Mask>(mask);
                         piece.look=plan.info->look(mask);
                     }else if(changed && w.valid && !w.rev.bridge && w.value.state==VariantState::Matched && mask==w.applied &&
-                       w.rev.model==rev.model && w.rev.material==rev.material && w.plan.geometry.stamp==plan.geometry.stamp)
+                       w.rev.outfit==rev.outfit && w.rev.model==rev.model && w.rev.material==rev.material && w.plan.geometry.stamp==plan.geometry.stamp)
                         piece=w.value;
                     else if(!changed || std::find(mask.begin(),mask.end(),1)!=mask.end())
                         piece=render(path,rev,plan,mask);
@@ -536,7 +556,7 @@ struct Watcher {
                 }
                 if(revision(path,preset,active)!=rev){w.checked=0;continue;}
                 piece.head=rev.head;
-                const bool publish=!w.valid || piece.head!=w.value.head || piece.model!=w.value.model || piece.state!=w.value.state ||
+                const bool publish=!w.valid || w.rev.outfit!=rev.outfit || piece.head!=w.value.head || piece.model!=w.value.model || piece.state!=w.value.state ||
                     piece.hidden!=w.value.hidden || piece.look!=w.value.look || piece.baseline!=w.value.baseline;
                 if(!initial(scope,rev.profile) || (piece.state==VariantState::Matched && mask==plan.saved))
                     confirmed.erase(path);
@@ -546,7 +566,7 @@ struct Watcher {
                 w.rev=rev;w.failed=false;w.valid=true;w.value=piece;
                 w.applied=std::move(mask);w.candidate.clear();
                 if(publish){
-                    changes.push_back({path,piece});
+                    changes.push_back({path,piece,rev.outfit});
                     auto source=!changed || w.applied!=w.plan.saved?"live":initial(scope,rev.profile)?"startup":"working";
                     log("NPC WDP "+path+" state="+std::to_string(int(piece.state))+" hidden="+std::to_string(piece.hidden)+
                         " source="+source+" face="+std::to_string(piece.look.face)+" hair="+std::to_string(piece.look.hair)+" evhlHide="+std::to_string(piece.head.hideFace)+" hairHide="+std::to_string(piece.head.hideHair));
@@ -555,14 +575,17 @@ struct Watcher {
                 // Never publish partial files or turn a temporary read failure
                 // into a permanent revision. Retain the last good outfit.
                 if(!w.failed)log("NPC WDP retry "+path);
-                if(!w.valid && !w.failed)changes.push_back({path,{{},VariantState::Error}});
+                if((!w.valid || w.rev.outfit!=rev.outfit) && !w.failed)changes.push_back({path,{{},VariantState::Error},rev.outfit});
                 w.failed=true;w.retry=now+200;
             }
         }
         std::erase_if(watched,[&](auto& item){return now-item.second.seen>4000;});
         if(!changes.empty()){
             std::lock_guard guard(cacheLock);
-            for(auto& update:changes)cache[update.path].value=std::move(update.piece);
+            for(auto& update:changes){
+                auto& dst=cache[update.path];
+                dst.value=std::move(update.piece);dst.outfit=update.outfit;
+            }
             refreshPending.store(true,std::memory_order_release);
         }
     }
@@ -644,7 +667,9 @@ VariantPiece npcVariant(const std::string& path) {
     if(scopeOf(path).empty())return {};
     std::lock_guard guard(cacheLock);auto& item=cache[path];item.requested=GetTickCount64();
     static const bool started=[](){std::thread(watch).detach();return true;}();
-    (void)started;return item.value;
+    (void)started;
+    if(item.outfit!=hot::revision(path))return {{},VariantState::Loading};
+    return item.value;
 }
 const char* variantCompanion(const char* path) {
     if(!path||strncmp(path,prefix,sizeof(prefix)-1))return nullptr;

@@ -13,8 +13,48 @@ void check(bool ok,const char* label) {
     std::cout<<"PASS "<<label<<"\n";
 }
 }
+#include "test_effective_face.inl"
 int main() {
+    testEffectiveFace();
     using namespace wm;
+    {
+        hot::Cycle c;c.start=1000;c.lastUse=1000;
+        const std::string prefix=R"(pl\f_equip\pl105_0000\)";
+        c.draining={prefix+"body\\"};
+        std::vector<std::string> sources;
+        for(int i=0;i<5;i++)sources.push_back(armorPath("pl105_0000",i,'f'));
+        auto mount=[&](bool scene){
+            auto o=std::make_unique<Outfit>();o->scene=scene;
+            o->sources=o->modelPaths=sources;
+            o->modelPaths[1]=R"(plugins\worldmakeover\cache\0123456789abcdef)";
+            for(int i=0;i<5;++i){
+                o->parts[i]=std::make_unique<MountedPart>();o->parts[i]->ref.unit=100+i;
+            }
+            return o;
+        };
+        auto detach=[](Outfit& o,size_t i){
+            o.parts[i]->ref={};o.modelPaths[i].clear();o.released|=1u<<i;
+        };
+        for(bool scene:{false,true}){
+            auto o=mount(scene);
+            auto original=o->parts[3]->serial;
+            check(drainChanged(c,o,sources,1150,detach) && o && o->released==2 &&
+                  o->unit(3) && !o->unit(1),"only dirty body detached through private alias");
+            drainChanged(c,o,sources,1200,detach);
+            check(c.lastUse==1150,"repeat NPC check cannot extend drain");
+            Outfit next;next.sources=next.modelPaths=sources;unsigned reused=0;
+            auto bound=stageParts(next,o.get(),[](size_t i,MountedPart&){return i==1;},reused);
+            check(bound==5 && reused==4 && next.parts[3]->serial==original,"keep waist registration and four untouched slots");
+        }
+        c.draining={prefix};
+        auto all=mount(false);
+        check(drainChanged(c,all,sources,1300,detach) && !all && c.detached==7,"full drain returns NPC to original, never invisible");
+        auto mixed=mount(false);mixed->sources[3]=armorPath("pl106_0000",3,'f');
+        check(drainChanged(c,mixed,sources,1450,detach) && mixed && mixed->released==23 && mixed->unit(3),
+              "mixed outfit keeps unchanged bath waist");
+        c.step(1850,false);check(c.start!=0,"last NPC extends hold");
+        c.step(1980,false);check(!c.start && !drainChanged(c,mixed,sources,2100,detach),"resume after last NPC release");
+    }
     {
         fixture::Game g;
         gameBase=g.base;

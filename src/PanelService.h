@@ -1,5 +1,6 @@
 #pragma once
 #include "PanelHub.h"
+#include "HotFiles.h"
 #include "PanelTheme.h"
 #include "Wardrobe.h"
 #include "LinkInspect.h"
@@ -8,14 +9,14 @@
 #include <optional>
 
 namespace wm::wardrobe {
-// Donors are built once before registration. Rows refer to immutable entries.
+// Every published list pins the immutable entries used to build its rows.
 // Labels, disk scans, rule saves and application requests belong to the worker.
 struct Contents {
     Catalog catalog;
     std::vector<Row> singles;
     std::vector<Target> roles;
     bool sameRows(const Contents& o) const {
-        return catalog.shapes==o.catalog.shapes && catalog.presets==o.catalog.presets && singles==o.singles;
+        return catalog.donors==o.catalog.donors && catalog.shapes==o.catalog.shapes && catalog.presets==o.catalog.presets && singles==o.singles;
     }
     bool same(const Contents& o) const {return roles==o.roles && sameRows(o);}
 };
@@ -52,7 +53,24 @@ struct PanelService {
     std::deque<Request> incoming;
     Session session;
     uint64_t rosterSeen{};
-    ULONGLONG nextScan{};
+    ULONGLONG nextScan{},changedAt{},scanAfter{};
+    std::unique_ptr<hot::Directory> models=std::make_unique<hot::Directory>();
+    std::unique_ptr<hot::Directory> presets=std::make_unique<hot::Directory>();
+    hot::Paths dirty;
+    void observeFiles(ULONGLONG now){
+        auto changed=[&]{
+            if(!scanAfter)changedAt=now;
+            scanAfter=std::min(changedAt+450,now+120);
+        };
+        models->pollRelative(now,nativeRoot/L"pl",[&](std::wstring_view name){
+            auto key=name.empty()?std::string("pl\\"):hot::scope(name);
+            if(key.empty())return;
+            dirty.insert(std::move(key));changed();
+        });
+        presets->pollRelative(now,nativeRoot/L"plugins/WorldDiff/Presets",[&](std::wstring_view name){
+            if(name.empty() || (name.size()>=4 && !_wcsnicmp(name.data()+name.size()-4,L".wdp",4)))changed();
+        });
+    }
     ~PanelService(){if(wake)CloseHandle(wake);}
     Session resume() {
         std::lock_guard lock(workLock);
@@ -114,15 +132,24 @@ struct PanelService {
             if(result==EditResult::Unavailable)r.notice=L"此系列不含所选部位";
             else if(result==EditResult::Changed && !changePersonal(target.seat,target.generation,slots))
                 r.notice=L"猎人身份已变化，等待刷新";
+            else if(command.act==Action::Equip){hot::requested=true;rescanHunters=true;}
             return r;
         }
         Rules next=*config;
         auto result=edit(next,target,command.state,command.act,command.part,row);
         if(result==EditResult::NeedSet)r.notice=L"请先点系列名，换上整套外观";
         else if(result==EditResult::Unavailable)r.notice=L"此系列不含所选部位";
-        else if(result==EditResult::Changed && next!=*config){
-            if(!save(std::move(next)))r.notice=L"无法保存，原搭配已保留";
-            else if(target.npc())r.npcChanged=true;
+        else if(result==EditResult::Changed || (result==EditResult::Unchanged && command.act==Action::Equip)){
+            const bool changed=next!=*config;
+            if(changed && !save(std::move(next)))r.notice=L"无法保存，原搭配已保留";
+            else {
+                if(changed && target.npc())r.npcChanged=true;
+                // An intentional re-selection checks for changed assets too.
+                // Opening the panel or editing a face preference does not.
+                if(target.key=="self" || command.act==Action::Equip){
+                    hot::requested=true;rescanHunters=true;
+                }
+            }
         }
         return r;
     }
@@ -133,7 +160,7 @@ struct PanelService {
         for(auto& command:queue){
             try{
                 auto response=apply(command);
-                if(response.npcChanged)rescan=true;
+                if(response.npcChanged || command.act==Action::Equip)rescan=true;
                 last.store(std::make_shared<const Reply>(std::move(response)));
             }catch(...){
                 last.store(std::make_shared<const Reply>(Reply{command.target.key,L"更新失败，请重试"}));
@@ -143,7 +170,8 @@ struct PanelService {
     void scan(ULONGLONG now) {
         bool open=panelShown.load();
         link.poll(now,open);
-        bool full=rescan.exchange(false) || (open && now>=nextScan);
+        observeFiles(now);
+        bool full=rescan.exchange(false) || (scanAfter && now>=scanAfter) || (open && now>=nextScan);
         auto roster=rosterVersion.load();
         auto prior=contents.load();
         if(!full && prior && (!open || roster==rosterSeen))return;
@@ -151,7 +179,11 @@ struct PanelService {
         if(full || !prior){
             refreshBodies();refreshNpcLabels();
             fresh->catalog.scan();
-            fresh->catalog.shapes=shapeCache.scan();
+            // A restored archive can have identical size and timestamps.
+            // Re-read only key envelopes under the changed equipment paths.
+            if(!dirty.empty())std::erase_if(shapeCache.files,[&](const auto& item){return hot::matches(dirty,item.first);});
+            dirty.clear();scanAfter=0;
+            fresh->catalog.shapes=shapeCache.scan(fresh->catalog.donors);
             fresh->singles=fresh->catalog.rows(true,false,Tab::Singles,L"");
             nextScan=now+2500;
         }else{

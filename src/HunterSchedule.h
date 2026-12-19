@@ -1,9 +1,11 @@
 #pragma once
 #include "HunterEngine.h"
 #include "MeshRecovery.h"
+#include "HotReload.h"
 
 namespace wm::hunter {
 struct Scheduler {
+    hot::Local hotLocal;
     Scene scene{};
     std::array<State,16> entries{};
     std::array<Observation,16> capture{};
@@ -75,6 +77,9 @@ struct Scheduler {
     RosterView poll(Addr base,const Rules& cfg,Batch& batch) {
         RosterView result;int local=-1;
         if(!read(base,batch.now,local)){
+            // A scene may disappear mid-drain. Never leave NPCs deferred
+            // indefinitely when no hunter is available to drive the pass.
+            if(hot::cycle().start)hot::cycle().step(batch.now,false,false);
             if(!noScene)noScene=batch.now;
             for(int k=0;k<16;k++){
                 if(capture[k].presence==Presence::Empty && scene.roster && sceneCurrent(scene))forget(k);
@@ -95,6 +100,10 @@ struct Scheduler {
             if(std::find(desired.begin(),desired.end(),copyLocal)!=desired.end())batch.tracking=true;
         };
         for(int k=0;k<16;k++)prepare(k);
+        auto& cycle=hot::cycle();
+        auto switched=hotLocal.switched(entries[local],capture[local],stage,cfg.self);
+        cycle.step(batch.now,hot::requested.exchange(false) || switched,entries[local].view.ready==fullOutfit);
+        if(cycle.armed || cycle.start)batch.fast=true;
         auto apply=[&](int k) {
             auto& a=entries[k];
             if(capture[k].presence!=Presence::Present)return;
@@ -107,7 +116,13 @@ struct Scheduler {
             // acquire that outfit unless it belongs to our own pending lease.
             if(part>=0 && started && (!a.lease[part].held || a.lease[part].issued!=plan.neutral))part=-1;
             if(part>=0)a.view.policy[part]=plan.neutral;
-            maintain(a,capture[k],k==local?nullptr:&entries[local].view,batch);
+            auto self=k==local?nullptr:&entries[local].view;
+            const auto blocked=cycle.route(a,capture[k],self,batch);
+            maintain(a,capture[k],self,batch);
+            if(blocked){
+                a.view.policy=saved;a.view.finished&=~blocked;a.view.pending|=blocked;
+                for(int i=0;i<5;i++)if(blocked&(1u<<i))a.view.target[i]=-1;
+            }
             if(part>=0){
                 a.view.policy=saved;
                 a.view.finished&=~(1u<<part); // followers never inherit the temporary piece

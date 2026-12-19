@@ -10,7 +10,7 @@ namespace wm::wardrobe {
 enum class Tab { All, Installed, Presets, Keys, Singles };
 constexpr int visibleRows=9;
 struct Row {
-    const Donor* donor{};
+    DonorRef donor;
     const Suit* suit{};
     std::wstring title, model;
     unsigned installed{};
@@ -59,7 +59,7 @@ inline std::wstring shortName(const Suit& suit) {
     if(name.ends_with(L"服装")) name.resize(name.size()-2);
     return name;
 }
-inline std::wstring sex(const Donor* d) {
+inline std::wstring sex(const DonorRef& d) {
     return d && d->path.starts_with("set:m:")?L"男装":L"女装";
 }
 inline const Suit* forId(int part,int id) {return suitById(part,id);}
@@ -127,6 +127,7 @@ inline std::vector<Target> targets(const Rules& config) {
     return result;
 }
 struct Catalog {
+    DonorSnapshot donors=donorSnapshot();
     ShapeIndex shapes;
     std::set<std::wstring> presets;
     // A series file does not establish that this mesh or sex matches it.
@@ -140,6 +141,7 @@ struct Catalog {
         return bits;
     }
     void scan() {
+        donors=refreshEquipment();
         presets.clear();
         std::error_code ec;
         auto root=nativeRoot/L"plugins"/L"WorldDiff"/L"Presets";
@@ -165,19 +167,20 @@ struct Catalog {
         if(tab==Tab::Singles && npc) {
             // Embedded pages use the worker’s immutable labels. Never read its live NPC owner map.
             if(knownSingles){for(auto& single:*knownSingles)add(single);return result;}
-            for(const auto& d:donors) if(!d.suit) {
+            if(donors)for(const auto& [_,entry]:*donors)if(!entry->suit){
+                const auto& d=*entry;
                 if(d.path.starts_with("npc\\npcbs\\")) {
-                    for(const auto& name:npcChoices(d.path)) add({&d,nullptr,name,L"NPC",1});
+                    for(const auto& name:npcChoices(d.path)) add({entry,nullptr,name,L"NPC",1});
                 } else if(d.path.starts_with("pl\\")) {
                     std::wstring model=wide(d.path.substr(11,10));
-                    add({&d,nullptr,d.label,model,1,presets.contains(model)});
-                } else add({&d,nullptr,npcLabel(d.path),L"NPC",1});
+                    add({entry,nullptr,d.label,model,1,presets.contains(model)});
+                } else add({entry,nullptr,npcLabel(d.path),L"NPC",1});
             }
             return result;
         }
         for(const auto& s:suits) {
-            const auto female=findDonor("set:f:"+std::string(s.model));
-            const auto man=findDonor("set:m:"+std::string(s.model));
+            const auto female=findDonor(donors,"set:f:"+std::string(s.model));
+            const auto man=findDonor(donors,"set:m:"+std::string(s.model));
             if(!female || !man) continue;
             const auto d=male?man:female;
             const auto model=wide(s.model);
@@ -194,8 +197,8 @@ struct Catalog {
     }
 };
 struct Wearing {
-    const Donor* base{};
-    std::array<const Donor*,5> sources{};
+    DonorRef base;
+    std::array<DonorRef,5> sources{};
     std::array<const Suit*,5> series{};
     bool inherited{},custom{},editingOther{};
     bool mixed(int i) const {return sources[i] && sources[i]!=base;}
@@ -217,11 +220,12 @@ struct Wearing {
             editingOther=t.separate() && t.bodyKey()!=state.body;
             auto rule=t.effective(config,state);
             if(!rule || rule->base=="-") return;
-            base=findDonor(rule->base);
+            auto snapshot=donorSnapshot();
+            base=findDonor(snapshot,rule->base);
             inherited=!custom && npcId(t.key) && !config.npcById.contains(t.key);
             if(!base || !base->suit) return;
             for(int i=0;i<5;i++) {
-                sources[i]=findDonor(rule->source(i));
+                sources[i]=findDonor(snapshot,rule->source(i));
                 if(sources[i]) series[i]=sources[i]->suit;
             }
         } else {
@@ -284,7 +288,11 @@ inline EditResult edit(Rules& next,const Target& t,const NpcStatus& state,Action
             NpcRule outfit=current?*current:NpcRule{};
             if(act==Action::Equip) {
                 if(!row->donor) return EditResult::Unavailable;
-                auto result=chooseNpc(outfit,*row->donor,i);
+                // A click can be queued across an uninstall. Resolve the same
+                // logical source again, including availability of loose parts.
+                auto chosen=findDonor(row->donor->path);
+                if(!chosen)return EditResult::Unavailable;
+                auto result=chooseNpc(outfit,*chosen,i);
                 // An explicit same-set selection pins an inherited outfit.
                 bool pin=t.separate() && i<0 && !next.handlerOutfits.contains(t.bodyKey());
                 if(result!=EditResult::Changed && !(pin && result==EditResult::Unchanged)) return result;
