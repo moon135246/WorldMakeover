@@ -62,7 +62,7 @@ inline void paintPeers(Brushwork& p,const View& v) {
     if(single){
         linkControl(p,linkButton(18,10,312,40),v.showLink?L"‹  返回外观":status+L" · 联动 ›",v.cursor.hit==Hit::Link);
         if(v.showLink){linkPage(p,v,popupLink);return;}
-    }else p.text({189,8,135,45},status,16,p.colors.text,Right);
+    }else faceButton(p,linkButton(18,10,312,40),v);
     p.text({23,58,302,33},single?(left?L"请重新选择同场猎人":L"仅本次出场  ·  个人规则优先"):
            L"仅本机显示  ·  包含后来入场的猎人",15,p.colors.secondary,Center);
     auto modes=[&](int i,int value) {

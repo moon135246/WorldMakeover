@@ -89,6 +89,23 @@ struct PanelService {
         }
         auto config=rules.load();
         if(!config){r.notice=L"正在读取配置";return r;}
+        if(command.act==Action::LocalFace){
+            if(target.personal()){
+                int mode=personalFace(target.seat,target.generation);
+                int desired=mode<0?int(!config->peerFace):mode==int(config->peerFace)?-1:int(config->peerFace);
+                if(!changePersonalFace(target.seat,target.generation,desired))r.notice=L"猎人已离场，请重新选择";
+                return r;
+            }
+            Rules next=*config;
+            if(target.group())next.peerFace=!config->peerFace;
+            else if(npcId(target.key) || npcBody(target.key)){
+                bool on=npcUsesHunterFace(*config,target.key,command.state.body);
+                if(npcId(target.key) || on)next.localFaces[target.key]=!on;
+                else next.localFaces.erase(target.key);
+            }else return r;
+            if(!save(std::move(next)))r.notice=L"脸型设置未能保存";
+            return r;
+        }
         if(target.personal()){
             auto live=hunterViews.load();
             if(!live || !target.current(*live)){r.notice=L"这位猎人已离场，请重新选择";return r;}

@@ -22,7 +22,7 @@ inline Box search(bool npc) {return {20,116,npc?320.f:507.f,37};}
 inline Box sourceRow(int at) {return {18,gridY+rowH*at,497,rowH};}
 inline Box iconBox(int at,int i) {return {slotsX+i*colW+7,gridY+rowH*at+5,43,43};}
 inline Box currentRow(int i) {return {18,70.f+55*i,312,55};}
-enum class Hit { None, Close, Source, Clear, Search, Gender, Category, Track, Slot, ResetSet, Reset, Inherit, Native, Copy, Switch, HandlerMode, Link, NextInstance };
+enum class Hit { None, Close, Source, Clear, Search, Gender, Category, Track, Slot, ResetSet, Reset, Inherit, Native, Copy, Switch, HandlerMode, Link, NextInstance, LocalFace };
 inline Hit modeHit(int a){return a==0?Hit::Inherit:a==1?Hit::Native:Hit::Copy;}
 inline int modeValue(int a){return a==0?inheritPeer:a==1?-1:copyLocal;}
 inline Box peerRow(int i){return {18,92.f+92*i,312,91};}
@@ -58,6 +58,10 @@ inline Cursor handlerHit(Box zone,const Wearing& worn,float x,float y){
 }
 inline Box linkButton(float,float,float,float);
 inline Box nextInstanceBox(Box);
+inline Box localFaceBox(Box b){
+    auto h=std::min(34.f,b.h*.125f);
+    return {b.x,b.y+b.h-h,b.w,h};
+}
 constexpr Box popupLink{18,62,312,432};
 struct View {
     Target target{"self",L"本地猎人"};
@@ -87,8 +91,9 @@ struct View {
         const bool npc=target.npc();
         if(x>=right) {
             x-=right;
-            if(!target.group() && linkButton(18,10,312,40).has(x,y))return {Hit::Link};
+            if(linkButton(18,10,312,40).has(x,y))return {target.group()?Hit::LocalFace:Hit::Link};
             if(showLink){
+                if(target.key!="self" && localFaceBox(popupLink).has(x,y))return {Hit::LocalFace};
                 if(instances>1 && nextInstanceBox(popupLink).has(x,y))return {Hit::NextInstance};
                 return {};
             }
@@ -229,6 +234,7 @@ inline void paintHandlerActions(Brushwork& p,const View& v,const Wearing& worn,B
 inline std::wstring hoverHint(const View& v,const Wearing& worn) {
     auto [kind,n,i]=v.cursor;
     if(kind==Hit::Link)return v.showLink?L"返回当前外观与部位操作":L"查看实际装配、形态键与物理资源";
+    if(kind==Hit::LocalFace)return v.target.personal()?L"换装后使用本机脸和发型，点击切换，仅本次出场":L"换装时使用本机脸和发型，自带脸和头发优先";
     if(kind==Hit::NextInstance)return L"查看同编号的下一位角色";
     if(kind==Hit::HandlerMode)return n?L"按原生衣装分别设置，保留统一搭配":L"所有衣装共用一套，保留分衣装设置";
     if(v.target.separate()){

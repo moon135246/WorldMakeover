@@ -117,8 +117,9 @@ struct HubLayout {
     Cursor hit(const View& v,float x,float y) const {
         if(!split && changePane().has(x,y))return {Hit::Switch};
         if(detail() && x>=right){
-            if(!v.target.group() && linkBox().has(x,y))return {Hit::Link};
+            if(linkBox().has(x,y))return {v.target.group()?Hit::LocalFace:Hit::Link};
             if(v.showLink){
+                if(v.target.key!="self" && localFaceBox(linkBody()).has(x,y))return {Hit::LocalFace};
                 if(v.instances>1 && nextInstanceBox(linkBody()).has(x,y))return {Hit::NextInstance};
                 return {};
             }
@@ -384,7 +385,8 @@ inline void hubPeers(Brushwork& p,const HubLayout& l,const View& v){
     else if(h->unreadable)status=L"等待读取";
     else if(!fresh)status=L"更新中";
     else status=std::to_wstring(std::popcount(h->finished))+L" / 5 件就绪";
-    hubHeading(p,l,v.showLink?L"联动详情":title,single?L"":status,p.colors.text);
+    hubHeading(p,l,v.showLink?L"联动详情":title,L"",p.colors.text);
+    if(!single)faceButton(p,l.linkBox(),v);
     if(single){
         linkControl(p,l.linkBox(),v.showLink?L"‹  返回外观":(fresh?std::to_wstring(std::popcount(h->finished))+L"/5":status)+L" · 联动 ›",v.cursor.hit==Hit::Link);
         if(v.showLink){linkPage(p,v,l.linkBody());return;}

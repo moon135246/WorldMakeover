@@ -331,7 +331,7 @@ bool initial(const std::string& scope,const FileTime& revision){
     return it!=initialProfiles.end() && revision.present && it->second==revision;
 }
 std::atomic<bool> refreshPending{};
-struct Revision {FileTime profile,model,material;bool enabled{},bridge{};bool operator==(const Revision&) const=default;};
+struct Revision {FileTime profile,model,material;bool enabled{},bridge{};HeadPolicy head{};bool operator==(const Revision&) const=default;};
 bool enabled(const fs::path& root) {
     std::ifstream in(root/L"Settings.cfg");if(!in)return true;
     std::string magic,tag;unsigned version;bool active;
@@ -467,6 +467,16 @@ struct Watch {
     VariantPiece value;
 };
 struct Update {std::string path;VariantPiece piece;};
+HeadPolicy headVeto(const std::string& path){
+    if(path.find("\\helm\\")==std::string::npos)return {};
+    std::ifstream file(nativeRoot/(path+".evhl"),std::ios::binary|std::ios::ate);
+    if(!file)return {};
+    auto length=file.tellg();
+    uint8_t header[100]{};
+    file.seekg(0);
+    if(!file.read(reinterpret_cast<char*>(header),sizeof(header)))return {false,false,true};
+    return headPolicy(header,static_cast<uint64_t>(length));
+}
 struct Watcher {
     const fs::path root=nativeRoot/L"plugins/WorldDiff";
     std::map<std::string,Watch> watched;
@@ -478,7 +488,7 @@ struct Watcher {
     ULONGLONG nextDisk{};
     bool enabledDisk=true;
     Revision revision(const std::string& path,const fs::path& preset,bool active) const {
-        return {fileTime(preset),fileTime(nativeRoot/(path+".mod3")),fileTime(nativeRoot/(path+".mrl3")),active,active && parts::supported(path)};
+        return {fileTime(preset),fileTime(nativeRoot/(path+".mod3")),fileTime(nativeRoot/(path+".mrl3")),active,active && parts::supported(path),headVeto(path)};
     }
     void poll(const std::vector<std::string>& paths,ULONGLONG now,const npcLive::Shared* live,const npcLive::Local& local) {
         if(now>=nextDisk){enabledDisk=enabled(root);nextDisk=now+90;}
@@ -525,7 +535,8 @@ struct Watcher {
                     catch(const std::exception&){} catch(const BadData&){}
                 }
                 if(revision(path,preset,active)!=rev){w.checked=0;continue;}
-                const bool publish=!w.valid || piece.model!=w.value.model || piece.state!=w.value.state ||
+                piece.head=rev.head;
+                const bool publish=!w.valid || piece.head!=w.value.head || piece.model!=w.value.model || piece.state!=w.value.state ||
                     piece.hidden!=w.value.hidden || piece.look!=w.value.look || piece.baseline!=w.value.baseline;
                 if(!initial(scope,rev.profile) || (piece.state==VariantState::Matched && mask==plan.saved))
                     confirmed.erase(path);
@@ -538,7 +549,7 @@ struct Watcher {
                     changes.push_back({path,piece});
                     auto source=!changed || w.applied!=w.plan.saved?"live":initial(scope,rev.profile)?"startup":"working";
                     log("NPC WDP "+path+" state="+std::to_string(int(piece.state))+" hidden="+std::to_string(piece.hidden)+
-                        " source="+source+" face="+std::to_string(piece.look.face)+" hair="+std::to_string(piece.look.hair));
+                        " source="+source+" face="+std::to_string(piece.look.face)+" hair="+std::to_string(piece.look.hair)+" evhlHide="+std::to_string(piece.head.hideFace)+" hairHide="+std::to_string(piece.head.hideHair));
                 }
             }catch(...){
                 // Never publish partial files or turn a temporary read failure

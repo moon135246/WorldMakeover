@@ -38,10 +38,19 @@ struct Rules {
     Slots self = follow, peers = follow;
     std::map<std::string,NpcRule> npc;
     std::map<std::string,NpcRule> npcById;
+    // Visual choices never change the game's character records. Numbered
+    // NPCs keep their preference when costumes change, even on shared bodies.
+    std::map<std::string,bool> localFaces;
+    bool peerFace{true};
     bool splitHandler{};
     std::map<std::string,NpcRule> handlerOutfits;
     bool operator==(const Rules&) const = default;
 };
+inline bool npcUsesHunterFace(const Rules& cfg,const std::string& id,const std::string& body) {
+    if(auto i=cfg.localFaces.find(id);i!=cfg.localFaces.end())return i->second;
+    auto i=cfg.localFaces.find(body);
+    return i==cfg.localFaces.end() || i->second;
+}
 struct Donor {
     std::string path;
     std::wstring label;

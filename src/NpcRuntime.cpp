@@ -1,7 +1,7 @@
 #include "Makeover.h"
 #include "NpcPose.h"
 #include "MeshWatch.h"
-#include "HunterRoster.h"
+#include "FacePeers.h"
 #include "NpcVariants.h"
 #include "WorldDiffParts.h"
 namespace wm::hunter {void appendParts(parts::Batch&,ULONGLONG);}
@@ -172,6 +172,7 @@ struct Identity {
     Coverage cover{};
     bool scene{};
     NativeRig rig{};
+    bool borrow{};
     bool replacesFace() const {return full && (faceHelm || cover.face);}
     bool replacesHair() const {return full && (faceHelm || cover.hair);}
     bool matches(Address owner) const {
@@ -215,6 +216,7 @@ void dispatchPhysics(SafetyHookContext& ctx) {
     if(actor!=hidden.end() && actor->second.matches(part.owner)) ctx.rcx=150;
 }
 
+#include "HunterFace.inl"
 // Hide just the mesh submission. The enclosing model draw still reports
 // visibility to the game, which controls the NPC's nameplate and other UI.
 using SubmitMeshes=void(*)(Address,Address,Address,Address,Address);
@@ -245,7 +247,7 @@ bool hideMesh(Address object) {
     return false;
 }
 void draw(Address object, Address context, Address model, Address materials, Address pass) {
-    if(!hideMesh(object)) drawHook.original<SubmitMeshes>()(object,context,model,materials,pass);
+    if(!hideMesh(object) && portrait::route(object,model,materials)) drawHook.original<SubmitMeshes>()(object,context,model,materials,pass);
 }
 bool facialRig(Address model) {
     auto map=at<Address>(model,0x4b0);
@@ -382,6 +384,7 @@ bool addPart(Address units,Address resources,Address owner,int line,const std::s
     at<unsigned char>(child,0x2c9)&=0x7f;
     return true;
 }
+#include "FaceMounts.inl"
 struct Retry {Identity who;std::vector<std::string> sources,paths;ULONGLONG next;};
 std::map<Address,Retry> retries;
 void describeMount(parts::Batch& batch,Outfit& outfit,Address owner,size_t slot,
@@ -459,6 +462,7 @@ void refresh() {
     unsigned lines=at<unsigned>(units,0x3e38);
     if(lines>64) return;
     parts::Batch submission(parts::connect());
+    portrait::Scan portraits;
     std::map<Address,Identity> visibleReplacements;
     std::map<Address,PartPhysics> activePhysics;
     std::map<Address,Address> lensOwners,activeLenses;
@@ -478,6 +482,7 @@ void refresh() {
         Address u=at<Address>(units,0x80+line*0xf8);
         for(int step=0;u && step<4096;step++,u=at<Address>(u,0x30)) {
             auto kind=at<Address>(u,0);
+            portraits.observe(u,kind);
             if(faceType(kind)) {
                 // Only compare the lens pointer with live units. Never
                 // dereference a saved face attachment across a scene unload.
@@ -640,8 +645,14 @@ void refresh() {
                 }
                 if(settled)current->cover=current->full()?coverage(looks):Coverage{};
                 identity.cover=current->cover;
+                const auto head=current->parts[0]->variant.head;
+                if(identity.full){
+                    identity.cover.face|=head.hideFace;
+                    identity.cover.hair|=head.hideHair;
+                }
                 if(identity.full && !identity.cover.dummyHelm && current->unit(0) && facialRig(current->unit(0)))
                     identity.faceHelm=current->unit(0);
+                identity.borrow=!scene && !head.keepNative && !current->released && npcUsesHunterFace(*config,id,body);
                 visibleReplacements.emplace(u,identity);
                 for(size_t i=0;i<current->count();i++) {
                     if(current->released&(1u<<i))continue;
@@ -681,6 +692,7 @@ void refresh() {
             report();
         }
     }
+    portraits.finish(units,resources,lines,*config,visibleReplacements,activePhysics);
     prefetch->finish();
     if(!previewBody.empty() && !feedback.contains("npc002"))
         feedback["npc002"]={previewBody,L"管家试衣保留原装",0,{},false,true};
@@ -696,10 +708,12 @@ void refresh() {
             auto before=hidden.find(entry.first),after=visibleReplacements.find(entry.first);
             return before==hidden.end() || after==visibleReplacements.end() || before->second!=after->second;
         });
+        portrait::active.swap(portraits.next);
         hidden.swap(visibleReplacements);
         hiddenLenses.swap(activeLenses);
         partPhysics.swap(activePhysics);
     }
+    portraits.discard();
     std::erase_if(outfits,[&](const auto& entry){
         if(present.contains(entry.first)) return false;
         if(entry.second) entry.second->remove();
@@ -753,6 +767,7 @@ bool installNpcRuntime(uintptr_t base) {
         auto hook=SafetyHookMid::create(reinterpret_cast<void*>(base+0x1ff7140),dispatchPhysics);
         if(hook) physicsHook=std::move(*hook);
     }
+    log(portrait::install()?"Hunter face enabled":"Hunter face unavailable; preserving native appearance");
     log(physicsHook ? "NPC extended CTC enabled" : "NPC extended CTC unavailable; native range only");
     return true;
 }

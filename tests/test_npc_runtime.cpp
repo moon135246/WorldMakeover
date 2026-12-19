@@ -1,6 +1,7 @@
 // Standalone regression of the production NPC routing decisions.
 // No game process, hooks or live data are needed.
 #include "../src/NpcRuntime.cpp"
+#include "HunterFixture.h"
 #include <iostream>
 #include <stdexcept>
 namespace {
@@ -14,6 +15,82 @@ void check(bool ok,const char* label) {
 }
 int main() {
     using namespace wm;
+    {
+        fixture::Game g;
+        gameBase=g.base;
+        g.join(5);g.stable();
+        auto setup=[&](int slot){
+            auto& h=g.players[slot];
+            auto& f=h.units[7];auto& hair=h.units[6];
+            f.resize(0x1120);hair.resize(0x800);
+            put(h.ctrl,portrait::faceSlot,addr(f));put(h.ctrl,portrait::hairSlot,addr(hair));
+            put(f,0,gameBase+0x3451520);put(f,12,8u);put(f,0x998,addr(h.actor));
+            put(f,0x2a0,uintptr_t{777});put(f,0x2b0,addr(h.models[7].rows));put(f,0x2b8,8u);
+            put(f,0x4a8,addr(f)+128);put(f,0x4a0,132u);
+            put(f,0xf40,gameBase+0x34514a0);put(f,0xf48,uintptr_t{31});put(f,0xf50,uintptr_t{32});
+            put(f,0xf70,addr(f)+512);put(f,0xf78,393u);put(f,0xfbc,-1);put(f,0xfc0,1u);put(f,0x1058,slot);
+            put(hair,0,gameBase+0x34a7560);put(hair,12,8u);put(hair,0x548,addr(f));
+            put(hair,0x2a0,uintptr_t{888});put(hair,0x2b0,addr(h.models[6].rows));put(hair,0x2b8,3u);
+            put(hair,0x4a8,addr(hair)+128);
+        };
+        setup(g.me);setup(5);
+        auto src=g.scheduler.capture[g.me].owner,dst=g.scheduler.capture[5].owner;
+        auto a=addr(g.players[g.me].units[7]),b=addr(g.players[5].units[7]);
+        auto h=addr(g.players[5].units[6]);
+        auto& bind=portrait::active[dst.actor];
+        bind.owner=dst.actor;bind.local=src;bind.peer=dst;bind.generation=1;
+        bind.donor=portrait::Surface::read(a);bind.face=portrait::Surface::read(b);
+        bind.donorHair=portrait::Surface::read(addr(g.players[g.me].units[6]));
+        bind.originalHair=h;bind.hair=portrait::Surface::read(h);
+        auto faceMaterial=at<uintptr_t>(b,0x2b0),hairMaterial=at<uintptr_t>(h,0x2b0);
+        portrait::Input scratch;
+        auto edit=b+portrait::editOffset;
+        check(bind.valid() && bind.valid(true) && portrait::route(b,777,faceMaterial) &&
+              faceMaterial==at<uintptr_t>(a,0x2b0) &&
+              at<int>(scratch.select(edit,b),0x118)==g.me && at<int>(b,0x1058)==5,
+              "peer uses donor selectors and makeup, private actor data unchanged");
+        check(portrait::route(h,888,hairMaterial) && hairMaterial==at<uintptr_t>(bind.donorHair.unit,0x2b0),
+              "peer native hair parent is face");
+        Block extra=g.players[5].units[6];
+        put(extra,0,gameBase+0x349fc20);put(extra,0x548,dst.actor);
+        bind.hair=portrait::Surface::read(addr(extra));
+        check(!portrait::route(h,888,hairMaterial),"peer hides only own original hair with live replacement");
+        put(extra,0x2a0,uintptr_t{11});
+        check(portrait::route(h,888,hairMaterial) && !portrait::route(addr(extra),11,hairMaterial),
+              "recycled extra hair cannot cover original");
+        put(g.roster,fixture::Game::row(5)+8,uintptr_t{321});
+        faceMaterial=at<uintptr_t>(b,0x2b0);
+        check(scratch.select(edit,b)==edit && portrait::route(b,777,faceMaterial) &&
+              faceMaterial==at<uintptr_t>(b,0x2b0),"same peer address but new identity rejects old face");
+        put(g.roster,fixture::Game::row(5)+8,dst.token);
+        g.leave(g.me);
+        check(!bind.valid() && scratch.select(edit,b)==edit,"local departure clears borrowing");
+        portrait::active.clear();gameBase=0;
+    }
+    {
+        uint8_t header[100]={1,16,9,24,'E','V','H','L',37,0,0,0,0,0,128,127};
+        header[94]=66;
+        check(headPolicy(header,49798).hideFace,"EVHL hidden head protects existing mods");
+        check(headPolicy(header,49797).keepNative && headPolicy({header,32},49798).keepNative,"EVHL truncated");
+        header[94]=27;header[15]=63;header[93]=1;
+        check(!headPolicy(header,20431).hideFace && headPolicy(header,20431).hideHair && !headPolicy(header,20431).keepNative,"EVHL normal native face on same armor");
+        HunterView v;v.ready=v.finished=31;v.generation=2;
+        check(!hunter::followsFace(v,true,-1),"unmodified peer keeps face");
+        v.policy[4]=copyLocal;
+        check(hunter::followsFace(v,true,-1) && !hunter::followsFace(v,true,0) &&
+              hunter::followsFace(v,false,1),"partial outfit and personal face policy");
+        v.pending=2;check(!hunter::followsFace(v,true,1),"pending peer protected");
+        v.pending=0;v.local=true;check(!hunter::followsFace(v,true,1),"never replace own face");
+        Block target(portrait::editSize,7),donor(portrait::editSize,9);
+        portrait::Input edit;
+        auto copy=edit.substitute(addr(target),addr(donor));
+        for(size_t i=0;i<target.size();i++){
+            bool picked=(i>=0x10c && i<0x10e) || (i>=0x112 && i<0x114) || (i>=0x118 && i<0x120);
+            if(target[i]!=7 || donor[i]!=9 || at<uint8_t>(copy,i)!=(picked?9:7))
+                throw std::runtime_error("face scratch overflow or changed input");
+        }
+        check(true,"only cosmetic selectors borrowed, actor and animation inputs intact");
+    }
     {
         // A small v237 fixture with a nonzero submesh start, six useful
         // index bytes and two padding bytes. No mod data is needed.

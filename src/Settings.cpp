@@ -187,6 +187,10 @@ void load() {
     std::map<std::string,Parts> overrides,handlerParts;
     while(std::getline(f,line)) {
         std::istringstream in(line); std::string type,src,dst,extra; in>>type;
+        if(type=="local-face" && in>>src>>dst && !(in>>extra) && (dst=="0" || dst=="1")){
+            if(src=="peers")result.peerFace=dst=="1";
+            else if(npcId(src) || npcBody(src))result.localFaces[src]=dst=="1";
+        }
         if(type=="self") parseSlots(in,result.self);
         if(type=="peers") parseSlots(in,result.peers,true);
         if((type=="npc" || type=="npc-id") && in>>src>>dst && !(in>>extra) &&
@@ -231,6 +235,9 @@ bool save(Rules value) {
         f<<type; for(auto id:slots) f<<' '<<id; f<<'\n';
     };
     line("self",value.self); line("peers",value.peers);
+    if(!value.peerFace)f<<"local-face peers 0\n";
+    for(const auto& [key,enabled]:value.localFaces)
+        if(npcId(key) || npcBody(key))f<<"local-face "<<key<<' '<<int(enabled)<<'\n';
     auto outfit=[&](const char* tag,const std::string& key,const NpcRule& dst,const char* partTag="npc-part") {
         f<<tag<<' '<<key<<' '<<dst.base<<'\n';
         for(size_t i=0;i<dst.overrides.size();i++) if(!dst.overrides[i].empty())

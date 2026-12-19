@@ -50,7 +50,7 @@ inline void publishHunters(const RosterView& v) {
     hunterViews.store(std::make_shared<const RosterView>(v));
     if(changed)++rosterVersion;
 }
-struct SessionChoice { uint64_t generation{}; Slots slots=inheritAll; };
+struct SessionChoice { uint64_t generation{}; Slots slots=inheritAll; int face=-1; };
 inline std::mutex choiceLock;
 inline std::array<SessionChoice,16> choices{};
 inline Slots personalRule(int slot,uint64_t generation) {
@@ -66,9 +66,28 @@ inline bool changePersonal(int slot,uint64_t generation,const Slots& value) {
     auto current=hunterViews.load();
     if(!current || current->self==slot || current->rows[slot].local ||
        current->rows[slot].generation!=generation || current->rows[slot].unreadable)return false;
-    choices[slot]={generation,value};
+    auto& setting=choices[slot];
+    if(setting.generation!=generation)setting={generation};
+    setting.slots=value;
     prioritySeat=slot;
     notifyHunterEdit();
+    return true;
+}
+inline int personalFace(int slot,uint64_t generation) {
+    if(slot<0 || slot>=16 || !generation)return -1;
+    std::lock_guard lock(choiceLock);
+    auto& c=choices[slot];
+    return c.generation==generation?c.face:-1;
+}
+inline bool changePersonalFace(int slot,uint64_t generation,int value) {
+    if(!generation || slot<0 || slot>=16 || value< -1 || value>1)return false;
+    std::lock_guard lock(choiceLock);
+    auto v=hunterViews.load();
+    if(!v || v->self==slot || v->rows[slot].local || v->rows[slot].unreadable ||
+       v->rows[slot].generation!=generation)return false;
+    auto& c=choices[slot];
+    if(c.generation!=generation)c={generation};
+    c.face=value;
     return true;
 }
 inline Slots combine(const Slots& shared,const Slots& own) {

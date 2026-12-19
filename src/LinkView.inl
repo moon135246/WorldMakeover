@@ -11,6 +11,19 @@ inline void linkControl(Brushwork& p,Box b,const std::wstring& label,bool over){
         p.text(b,label,13,over?p.colors.positive:p.colors.accent,Center,true);
     }
 }
+inline void faceButton(Brushwork& p,Box box,const View& v){
+    auto cfg=rules.load();
+    if(!cfg)return;
+    const auto& t=v.target;
+    bool over=v.cursor.hit==Hit::LocalFace;
+    int own=t.personal()?personalFace(t.seat,t.generation):-1;
+    bool active=t.npc()?npcUsesHunterFace(*cfg,t.key,v.state.body):own>=0?own!=0:cfg->peerFace;
+    std::wstring label=active?L"本机脸和发型":L"原有脸和发型";
+    if(t.personal() && own<0)label+=L"（继承全体）";
+    else if(t.npc())label+=L"（自带脸优先）";
+    if(p.light)p.control(box,label,13,active,over);
+    else linkControl(p,box,label,over||active);
+}
 inline void keyMark(Brushwork& p,Box box){
     float n=std::min(16.f,box.w*.52f);
     Box chip{box.x+box.w-n+1,box.y-1,n,n};
@@ -56,6 +69,10 @@ inline Box nextInstanceBox(Box b){
     return {b.x+b.w-84,b.y+2,84,std::min(29.f,b.h*.104f)};
 }
 inline void linkPage(Brushwork& p,const View& v,Box b){
+    if(v.target.key!="self"){
+        auto toggle=localFaceBox(b);
+        faceButton(p,toggle,v);b.h-=toggle.h+3;
+    }
     float h=std::min(53.f,b.h*.112f);
     float y=b.y;
     auto& who=v.subject;

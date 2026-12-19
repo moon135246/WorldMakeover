@@ -1,9 +1,28 @@
 // Synthetic controller and roster only. No game files or recorded player data.
 #include "HunterFixture.h"
+#include "../src/FacePeers.h"
 #include "MixedRoster.h"
 #include <cmath>
 using namespace fixture;
 namespace {
+void faceSettings(Game& g){
+    g.reset();g.join(2,wolf);g.join(4,wolf);g.stable();
+    g.request(bath);g.run(550);
+    auto old=g.view.rows[2].generation;
+    auto enabled=[&](int i){
+        const auto& v=g.scheduler.entries[i].view;
+        return hunter::followsFace(v,true,personalFace(i,v.generation));
+    };
+    check(enabled(2) && enabled(4) && !enabled(g.me),"face policy on dressed peer");
+    check(changePersonalFace(2,old,0) && !enabled(2) && enabled(4),"independent opt out");
+    g.edit(2,bath);g.run(200);check(!enabled(2),"outfit edit lost face preference");
+    g.leave(2);g.run(700);
+    g.join(2,wolf);g.run(800);
+    check(g.view.rows[2].generation!=old && !changePersonalFace(2,old,0) && enabled(2),"old face setting reached new arrival");
+    g.request(follow);g.run(650);
+    check(!enabled(2) && !enabled(4),"undo keeps face");
+    passed("personal face preference, shared rule, expiry and undo");
+}
 void meshRecovery(Game& g){
     auto begin=[&](int k,unsigned slot){
         auto& o=g.scheduler.capture[k];
@@ -343,7 +362,7 @@ int wmain(int argc,wchar_t** argv) {
     try{
         if(argc!=2 || !fs::path(argv[1]).is_absolute())return 2;
         settingsDir=argv[1];Game game;
-        meshRecovery(game);recovery(game);delayed(game);splitSex(game);loading(game);lifecycle(game);personal(game);pressure(game);slowPressure(game);timed(game);mixedLobby(game);
+        faceSettings(game);meshRecovery(game);recovery(game);delayed(game);splitSex(game);loading(game);lifecycle(game);personal(game);pressure(game);slowPressure(game);timed(game);mixedLobby(game);
         return 0;
     } catch(const std::exception& e){std::cerr<<"FAIL "<<e.what()<<'\n';return 1;}
 }

@@ -139,6 +139,11 @@ int wmain(int argc,wchar_t** argv) {
     for(int i=0;i<5 && exact;i++) exact&=sources[i]==(i==3?bath:ice).pieces[i];
     check(exact,"physical paths and WDP lookup keys use the same slot-specific source");
     check(chooseNpc(c.npc.at(shared),bath,0)==EditResult::Changed,"shared model rule also supports mixed sets");
+    check(c.peerFace && c.localFaces.empty() && npcUsesHunterFace(c,"npc710",""),"default face on existing config");
+    c.localFaces["npc710"]=false;
+    c.localFaces["npc709"]=true;
+    c.peerFace=false;
+    check(!npcUsesHunterFace(c,"npc710","") && npcUsesHunterFace(c,"npc709",""),"per-NPC opt out");
     check(save(c),"atomic mixed outfit save");
     load();check(*rules.load()==c,"reload preserves hunter, peer, ID, shared and single model rules");
     check(chooseNpc(mixed,bath,3)==EditResult::Changed && mixed==NpcRule{ice.path},"second click on swapped waist restores only the base waist");

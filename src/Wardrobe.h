@@ -235,7 +235,7 @@ struct Wearing {
         }
     }
 };
-enum class Action { Equip, RestoreSlot, RestoreSet, Follow, Native, Copy, Inherit, Unified, Separate };
+enum class Action { Equip, RestoreSlot, RestoreSet, Follow, Native, Copy, Inherit, Unified, Separate, LocalFace };
 inline EditResult peerEdit(Slots& slots,bool personal,Action act,int part,const Row* row=nullptr){
     if(part < -1 || part>=5 || (!personal && act==Action::Inherit))return EditResult::Unavailable;
     auto original=slots;

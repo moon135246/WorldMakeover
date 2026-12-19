@@ -21,6 +21,22 @@ struct VariantGeometry {
                 bool(flags&Hair) && !(flags&Other)};
     }
 };
+// EVHL v37. Only trust a complete table. Some wardrobe mods ship the same
+// positive-infinity hide preset under many different file names. Other helmets
+// (including hair built into a headdress) hide only the native hairstyle.
+struct HeadPolicy {
+    bool hideFace{},hideHair{},keepNative{};
+    bool operator==(const HeadPolicy&)const=default;
+};
+inline HeadPolicy headPolicy(std::span<const uint8_t> h,uint64_t length){
+    static constexpr uint8_t magic[]={1,16,9,24,'E','V','H','L',37,0,0,0};
+    if(h.size()<100)return {false,false,true};
+    for(size_t i=0;i<sizeof(magic);i++)if(h[i]!=magic[i])return {false,false,true};
+    auto n=unsigned(h[94]) | unsigned(h[95])<<8;
+    if(!n || length!=100ull+753ull*n || h[92]>1 || h[93]>1)return {false,false,true};
+    bool hide=h[12]==0 && h[13]==0 && h[14]==128 && h[15]==127;
+    return {hide,hide || h[93]!=0,h[92]!=0};
+}
 struct VariantPiece {
     std::string model; // Empty uses the original resource.
     VariantState state=VariantState::Original;
@@ -28,6 +44,7 @@ struct VariantPiece {
     PieceLook look{};
     std::shared_ptr<const VariantGeometry> geometry;
     std::shared_ptr<const std::vector<uint8_t>> baseline;
+    HeadPolicy head{};
 };
 struct MeshCheck {
     uint16_t vertices{},group{},material{},lod{};

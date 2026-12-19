@@ -262,6 +262,7 @@ struct Surface {
     }
     void click(Cursor c) {
         switch(c.hit) {
+        case Hit::LocalFace:apply(Action::LocalFace);break;
         case Hit::Link:v.showLink=!v.showLink;refreshStatus();repaint();break;
         case Hit::NextInstance:if(v.instances){v.instance=(v.instance+1)%v.instances;refreshStatus();repaint();}break;
         case Hit::HandlerMode:

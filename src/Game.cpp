@@ -2,6 +2,7 @@
 #include "NpcVariants.h"
 #include "HunterSchedule.h"
 #include "HunterVariants.h"
+#include "FacePeers.h"
 #include "safetyhook.hpp"
 #include <algorithm>
 #include <cstring>
@@ -80,6 +81,30 @@ void mesh::collectHunters(mesh::Groups& groups) {
                (!o.owner.local() && !o.owner.token))groups[p.resource].path.clear();
         }
     }
+}
+// Called on the same thread as schedule.poll. UI snapshots can be several
+// frames old and intentionally omit attachment identity while the panel is shut.
+std::vector<hunter::FacePeer> hunter::facePeers(const Rules& config) {
+    std::vector<FacePeer> targets;
+    if(!hunterReady || !npcReady || !schedule.scene.base || !sceneCurrent(schedule.scene))return targets;
+    for(int i=0;i<16;i++){
+        const auto& a=schedule.entries[i];
+        const auto& o=schedule.capture[i];
+        if(!a.generation || a.generation!=a.view.generation || a.owner!=o.owner ||
+           o.presence!=Presence::Present || o.busy || o.owner.local() || !o.owner.token ||
+           !followsFace(a.view,config.peerFace,personalFace(i,a.generation)) ||
+           !ownerCurrent(o.owner) || workBusy(o.owner))continue;
+        bool hair=true,allow=true;
+        for(int n=0;n<5;n++){
+            const auto& part=o.parts[n];
+            if(!part.ready || !partCurrent(o.owner,n,part)){allow=false;break;}
+            auto v=npcVariant(part.path);
+            if(v.state==VariantState::Loading || v.state==VariantState::Error || v.head.hideFace || v.head.keepNative || v.look.face){allow=false;break;}
+            if(v.look.hair || v.head.hideHair)hair=false;
+        }
+        if(allow)targets.push_back({o.owner,a.generation,hair});
+    }
+    return targets;
 }
 void flushHunterLog() {hunter::flushSummary();}
 void updateLoadedPeers() {
