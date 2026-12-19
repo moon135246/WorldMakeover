@@ -2,7 +2,7 @@
 
 **World Makeover** 可以给本地猎人、同场猎人和 NPC 更换整套外观，也可以分别搭配头、身、腕、腰、脚。比如让月辰酒场接待员穿【冰狼】，只把腰换成【浴场】，旁边的斗技场接待员仍穿原装。
 
-**[下载 1.0.5 安装包](https://github.com/moon135246/WorldMakeover/releases/download/v1.0.5/WorldMakeover-v1.0.5.zip)** · [发布说明](https://github.com/moon135246/WorldMakeover/releases/tag/v1.0.5) · [SHA-256](https://github.com/moon135246/WorldMakeover/releases/download/v1.0.5/SHA256SUMS-v1.0.5.txt) · [完整使用说明](发布/使用说明.md) · [更新日志](CHANGELOG.md)
+**[下载 1.1.0 安装包](https://github.com/moon135246/WorldMakeover/releases/download/v1.1.0/WorldMakeover-v1.1.0.zip)** · [发布说明](https://github.com/moon135246/WorldMakeover/releases/tag/v1.1.0) · [SHA-256](https://github.com/moon135246/WorldMakeover/releases/download/v1.1.0/SHA256SUMS-v1.1.0.txt) · [完整使用说明](发布/使用说明.md) · [更新日志](CHANGELOG.md)
 
 仅改变你在本机看到的外观。装备属性、幻化库存和其他玩家的画面保持原样，队友无需安装。支持 Windows x64，开发与验证环境为 Steam《怪物猎人：世界／冰原》15.23.00（421810）、Stracker's Loader、DX12。
 
@@ -15,7 +15,7 @@
 ### 1. 安装和打开
 
 1. 安装适用于当前游戏版本的 Stracker's Loader。
-2. 退出游戏，在 [Releases](https://github.com/moon135246/WorldMakeover/releases/latest) 下载 `WorldMakeover-v1.0.5.zip`。GitHub 自动提供的 `Source code` 只用于编译。
+2. 退出游戏，在 [Releases](https://github.com/moon135246/WorldMakeover/releases/latest) 下载 `WorldMakeover-v1.1.0.zip`。GitHub 自动提供的 `Source code` 只用于编译。
 3. 解压，把里面的 `nativePC` 合并到 `MonsterHunterWorld.exe` 所在目录。确认插件位于 `nativePC/plugins/WorldMakeover.dll`，然后从 Steam 启动游戏。
 
 | 使用环境 | 默认打开方式 |
@@ -78,7 +78,16 @@
 
 用「形态键」筛选带数据的模型，查看带「键」角标的部件。选中本地猎人、某位同场猎人或 NPC 后，点右侧「联动」，逐件检查实际装配、差分匹配、形态键控制和 CTC 物理资源。比如混搭后腰饰不显示，先看腰部装上了哪件，再看对应预设是否收录了它。
 
-### 7. 常见问题
+### 7. 让换装后的角色使用本机猎人的脸
+
+普通 NPC 和同场猎人换装后，默认跟随本机猎人的脸型、妆容和发型。角色仍按自己的动作眨眼、说话和转头。未换装的角色保持原样。
+
+- **保留某位 NPC 的脸**　选中该 NPC，打开「联动」，点击底部的「本机脸和发型」，切换到「原有脸和发型」。按 NPC 编号保存的设置会沿用到下次启动。
+- **给同场猎人设置默认值**　选中「全体同场猎人」，点右侧上方的脸和发型按钮。要单独修改某人，选中这位猎人，在「联动」里切换。个人设置只在本次出场有效，选择「继承全体」可重新跟随统一设置。
+
+**为什么脸变了，发型没变？** 有些 MOD 用猎人的原生脸，长发却是头饰的一部分。插件会保留这套长发，避免再叠一层刘海。自带脸的外观也优先保留。若角色使用不同的基础脸模型或骨架，插件会保留原有表现。独立过场演员和管家的试衣预览不使用本机脸。
+
+### 8. 常见问题
 
 **需要差分管理器吗？** 普通换装可独立使用。已有 [世界版差分管理器](https://github.com/moon135246/ArmorVariantManager-World) 的预设时，NPC 会按实际穿着的部件读取，混搭也可用。无需在差分管理器里另建 NPC 编辑目标。
 
@@ -97,10 +106,11 @@
 - **按实际部件安排差分。** 【冰狼】混搭【浴场】腰时，腰部读取 `pl106_0000.wdp`，其余四件读取 `pl105_0000.wdp`。预设放在 `nativePC/plugins/WorldDiff/Presets`。动态变身和条件切换由 WorldDiff 处理。
 - **注意跨部位模型。** 有些 MOD 把脸放在腕部，把头发放在身体，或把某些部位做成占位模型。建议注明必须配套使用的部位。混搭出现缺件时，先让身体和腕部来自同一套再排查。
 - **检查物理和骨链。** NPC 换装使用服装自身的骨架和物理资源。摆动效果取决于模型权重、CTC、CCL 和实际装配情况。自定义骨链应结合待机、转身和对话动作验证。
+- **保留配套的头部显隐文件。** 发布外观时请一并提供对应的 `.evhl`。更换同一套装位置的 MOD 时，也要核对旧文件是否残留。
 
 ## 更新日志
 
-**1.0.5** 加入五部位网格检查与自动重装、形态键筛选和联动详情，改进队友差分与溶解，修复部分 NPC 换装后仍露出原脸的问题。可从 1.0.4 或更早版本直接升级。详见[更新日志](CHANGELOG.md)。
+**1.1.0** 新增本机猎人脸和发型跟随，可逐人关闭。优先保留 MOD 自带的脸和头发，识别头部 `.evhl` 的隐藏设置。从 1.0.5 或更早版本升级时，保留已有配置即可。详见[更新日志](CHANGELOG.md)。
 
 ## 致谢
 

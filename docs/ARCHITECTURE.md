@@ -8,6 +8,7 @@
 | [Settings.cpp](../src/Settings.cpp)、[Wardrobe.h](../src/Wardrobe.h) | 套装目录、持久规则、目标编辑与临时个人规则 |
 | [HunterRoster.h](../src/HunterRoster.h)、[HunterSchedule.h](../src/HunterSchedule.h)、[HunterEngine.h](../src/HunterEngine.h) | 角色出场、装配批次、逐件跟随与撤销 |
 | [HunterIds.h](../src/HunterIds.h)、[HunterRead.h](../src/HunterRead.h) | 部件编号、模型路径与装配状态 |
+| [HunterFace.inl](../src/HunterFace.inl)、[FaceMounts.inl](../src/FaceMounts.inl)、[FacePeers.h](../src/FacePeers.h) | 原生脸适配、独立发型挂载、同场猎人资格检查 |
 | [NpcLabels.cpp](../src/NpcLabels.cpp)、[NpcRuntime.cpp](../src/NpcRuntime.cpp)、[NpcPose.cpp](../src/NpcPose.cpp) | NPC 身份、部件挂载、原脸处理、骨骼与物理 |
 | [HandlerCostumes.h](../src/HandlerCostumes.h) | 根据接待员的原生身体路径识别衣装，菜单顺序只用于显示 |
 | [HunterVariants.cpp](../src/HunterVariants.cpp)、[NpcVariants.cpp](../src/NpcVariants.cpp) | 对照 WorldDiff 的预设与模型，按部件解析显隐，生成 NPC 独立模型 |
@@ -23,6 +24,12 @@
 - 接待员 `npc002` 用原生身体区分 17 套衣装。切到分衣装模式后，未单独指定的衣装仍用统一规则。管家试衣预览保留原样。
 - 两地集会的工作人员按角色编号匹配。服装、场景或骨架变化时重新核对挂载关系，沿用各自的搭配。
 - 实时过场使用镜头里的角色实例。只有能确认编号时才应用规则，避免因共用模型误换其他人物。
+
+## 原生脸和发型
+
+在已有装配上检查可见网格和头部 EVHL。完整的 v37 表可分别指示隐藏原脸与原发。检查依据是文件内容，装备编号与文件时间不决定显隐。身份不明、独立过场演员、基础脸资源不匹配或原生捏脸接口不可用时跳过跟随。
+
+在脸型求值时仅对本次输入副本替换五官选择参数。绘制时只在模型和材质表匹配时借用本机材质，保留目标的原生动作。需要更换发型时另挂可撤销的部件，挂载成功后才遮住目标原发。每次使用前核对角色、控制器和资源，退出跟随后清理挂件。
 
 ## 差分与形态键联动
 
