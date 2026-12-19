@@ -19,6 +19,12 @@
 | [PanelHub.h](../src/PanelHub.h)、[PanelService.h](../src/PanelService.h)、[Panel.cpp](../src/Panel.cpp) | Hub 注册和注销、独立入口、页面生命周期 |
 | [HubWardrobe.h](../src/HubWardrobe.h)、[WardrobeView.h](../src/WardrobeView.h)、[PanelArt.h](../src/PanelArt.h) | 界面布局、绘制与部位点击 |
 
+## 运行中的装备更新与眼型查询
+
+- [HotFiles.h](../src/HotFiles.h) 负责发现装备文件变动。列表按性别、件位刷新已安装标记、预设和形态键信息，独立于角色是否正在穿戴该件。
+- [HotReload.h](../src/HotReload.h) 负责换装和切换区域时的资源更新。重装前核对共享部件的使用者，保留未变动的混搭件，过渡选择不写入用户规则。
+- [EyeCapture.inl](../src/EyeCapture.inl) 和 [EffectiveFace.h](../src/EffectiveFace.h) 记录猎人实际使用的脸型输入与同次发布的眼睑数据。形态键系统经 [WorldMakeoverQueryEffectiveFaceV1](../third_party/EffectiveFaceV1.h) 只读查询。更新中或身份不确定时不拼接不同帧的数据，眼型校正仍由形态键系统处理。
+
 ## NPC 的装配与切换
 
 - 接待员 `npc002` 用原生身体区分 17 套衣装。切到分衣装模式后，未单独指定的衣装仍用统一规则。管家试衣预览保留原样。

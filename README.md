@@ -2,7 +2,7 @@
 
 **World Makeover** 可以给本地猎人、同场猎人和 NPC 更换整套外观，也可以分别搭配头、身、腕、腰、脚。比如让月辰酒场接待员穿【冰狼】，只把腰换成【浴场】，旁边的斗技场接待员仍穿原装。
 
-**[下载 1.1.0 安装包](https://github.com/moon135246/WorldMakeover/releases/download/v1.1.0/WorldMakeover-v1.1.0.zip)** · [发布说明](https://github.com/moon135246/WorldMakeover/releases/tag/v1.1.0) · [SHA-256](https://github.com/moon135246/WorldMakeover/releases/download/v1.1.0/SHA256SUMS-v1.1.0.txt) · [完整使用说明](发布/使用说明.md) · [更新日志](CHANGELOG.md)
+**[下载 1.1.1 安装包](https://github.com/moon135246/WorldMakeover/releases/download/v1.1.1/WorldMakeover-v1.1.1.zip)** · [发布说明](https://github.com/moon135246/WorldMakeover/releases/tag/v1.1.1) · [SHA-256](https://github.com/moon135246/WorldMakeover/releases/download/v1.1.1/SHA256SUMS-v1.1.1.txt) · [完整使用说明](发布/使用说明.md) · [更新日志](CHANGELOG.md)
 
 仅改变你在本机看到的外观。装备属性、幻化库存和其他玩家的画面保持原样，队友无需安装。支持 Windows x64，开发与验证环境为 Steam《怪物猎人：世界／冰原》15.23.00（421810）、Stracker's Loader、DX12。
 
@@ -15,7 +15,7 @@
 ### 1. 安装和打开
 
 1. 安装适用于当前游戏版本的 Stracker's Loader。
-2. 退出游戏，在 [Releases](https://github.com/moon135246/WorldMakeover/releases/latest) 下载 `WorldMakeover-v1.1.0.zip`。GitHub 自动提供的 `Source code` 只用于编译。
+2. 退出游戏，在 [Releases](https://github.com/moon135246/WorldMakeover/releases/latest) 下载 `WorldMakeover-v1.1.1.zip`。GitHub 自动提供的 `Source code` 只用于编译。
 3. 解压，把里面的 `nativePC` 合并到 `MonsterHunterWorld.exe` 所在目录。确认插件位于 `nativePC/plugins/WorldMakeover.dll`，然后从 Steam 启动游戏。
 
 | 使用环境 | 默认打开方式 |
@@ -87,7 +87,13 @@
 
 **为什么脸变了，发型没变？** 有些 MOD 用猎人的原生脸，长发却是头饰的一部分。插件会保留这套长发，避免再叠一层刘海。自带脸的外观也优先保留。若角色使用不同的基础脸模型或骨架，插件会保留原有表现。独立过场演员和管家的试衣预览不使用本机脸。
 
-### 8. 常见问题
+### 8. 在游戏中更新外观 MOD
+
+以浴场套为例，复制完文件后直接打开「已安装」。即使穿着冰狼套，也能查到新装的浴场套。带差分预设或形态键的部件还会出现在对应分类里。
+
+如果角色已经穿着浴场套，又换了同路径的模型文件，等复制完成后在外观管理器里重选整套，或在游戏里换装、切换区域。共用变动部件的 NPC 和同场猎人也会在你的画面中刷新。想保留单件混搭时，建议切换区域。
+
+### 9. 常见问题
 
 **需要差分管理器吗？** 普通换装可独立使用。已有 [世界版差分管理器](https://github.com/moon135246/ArmorVariantManager-World) 的预设时，NPC 会按实际穿着的部件读取，混搭也可用。无需在差分管理器里另建 NPC 编辑目标。
 
@@ -110,7 +116,7 @@
 
 ## 更新日志
 
-**1.1.0** 新增本机猎人脸和发型跟随，可逐人关闭。优先保留 MOD 自带的脸和头发，识别头部 `.evhl` 的隐藏设置。从 1.0.5 或更早版本升级时，保留已有配置即可。详见[更新日志](CHANGELOG.md)。
+**1.1.1** 支持装备 MOD 热加载，自动刷新已安装、差分预设和形态键列表，并适配形态键系统 1.0.7 的猎人眼型校正。详见[更新日志](CHANGELOG.md)。
 
 ## 致谢
 
