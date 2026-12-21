@@ -151,6 +151,7 @@ inline Fault examine(ComPtr<Buffer> read,const Layout& layout) {
     void* ptr{}; D3D12_RANGE range{0,layout.total()},empty{};
     if(!read || FAILED(read->Map(0,&range,&ptr)) || !ptr)return {Fault::Invalid};
     auto fault=layout.inspect({static_cast<const unsigned char*>(ptr),layout.total()});
+    layout.fingerprint({static_cast<const unsigned char*>(ptr),layout.total()},fault);
     read->Unmap(0,&empty);
     return fault;
 }
@@ -176,8 +177,16 @@ inline std::string describe(const Group& g) {
            " users="+std::to_string(g.holders.size())+" path="+g.path;
 }
 inline std::string location(Fault f){
-    return std::string(f.state==Fault::Position?" VB":" IB")+" row="+std::to_string(f.row)+
-        " offset="+std::to_string(f.offset)+" bits="+std::to_string(f.bits);
+    const char* why=f.state==Fault::Stretch?"long-edge":f.state==Fault::Link?"cross-link":
+        f.state==Fault::Joint?"bone-index":f.index()?"index-range":"position-range";
+    return std::string(f.index()?" IB ":" VB ")+why+" row="+std::to_string(f.row)+
+        " offset="+std::to_string(f.offset)+" bits="+std::to_string(f.bits)+" disk="+std::to_string(f.original)+
+        " delta="+std::to_string(f.changed)+"/"+std::to_string(f.window)+
+        " tags="+std::to_string(f.before)+"/"+std::to_string(f.after);
+}
+inline bool overlaps(const Stream& a,const Stream& b){
+    return a.address && b.address && a.length && b.length &&
+        (a.address<=b.address?b.address-a.address<a.length:a.address-b.address<b.length);
 }
 struct Record {
     Group group;
@@ -186,6 +195,9 @@ struct Record {
     Time due{};
     Fault first{};
     uint64_t stamp{};
+    Time since{},sampled{};
+    unsigned hits{},attempts{};
+    bool suppressed{};
 };
 struct Work {
     uint64_t change{};
@@ -199,33 +211,77 @@ template<class T> inline bool ready(std::future<T>& f) {
     return f.wait_for(std::chrono::milliseconds(0))==std::future_status::ready;
 }
 struct Watch {
+    struct Review {
+        uint64_t stamp{},change{};
+        Time until{};
+        bool detached{};
+    };
     std::map<Addr,Record> records;
     std::map<std::string,Time> cooldown;
+    std::map<std::string,Review> review;
     uint64_t serial{};
     Work job;
-    unsigned reports{},rejected{};
+    unsigned reports{},rejected{},diagnostics{};
     bool reportedChild{};
+    void trace(const Record& r,const std::string& message){
+        if(diagnostics>=96)return;
+        ++diagnostics;
+        log("Mesh check: "+message+" epoch="+std::to_string(r.change)+describe(r.group));
+    }
     void report(Record& rec,Fault f,Time now) {
         auto& g=rec.group;
+        if(rec.first.bad() && now<rec.sampled+185){rec.due=rec.sampled+185;return;}
         rec.due=now+60000;
         if(f.state==Fault::Invalid){rec.first={};return;}
+        const auto id=job.layout->stamp;
+        auto audit=review.find(g.path);
+        if(audit!=review.end() && !recovery().active(now)){
+            const auto prior=audit->second;
+            std::string verdict=prior.stamp!=id?"baseline changed":
+                f.bad()?"fault persists":f.exact?"VB+IB equal to disk":"no structural fault, data differs";
+            trace(rec,"post-reload "+verdict+" observedGap="+std::to_string(prior.detached)+
+                " previousEpoch="+std::to_string(prior.change));
+            review.erase(audit);
+        }
         if(!f.bad()){
-            if(cooldown.contains(g.path) || reports<40){
-                log("Mesh check: bounds OK"+describe(g));
+            if(rec.first.bad())trace(rec,"transient cleared");
+            if(reports<40){
+                log(std::string("Mesh check: ")+(f.exact?"VB+IB equal to disk":"geometry in range, data differs")+describe(g));
                 ++reports;
             }
-            rec.first={};return;
+            rec.first={};rec.suppressed=false;return;
         }
-        const auto id=job.layout->stamp;
-        if(!rec.first.bad()){
-            rec.first=f;rec.stamp=id;rec.due=now+185;
-            log("Mesh check: suspect"+location(f)+describe(g));
+        if(rec.suppressed && rec.stamp==id)return;
+        rec.suppressed=false;
+        if(!rec.first.bad() || rec.stamp!=id || now-rec.since>4000){
+            rec.first=f;rec.stamp=id;rec.since=rec.sampled=now;rec.attempts=rec.hits=1;rec.due=now+185;
+            trace(rec,"suspect"+location(f)+" stamp="+std::to_string(id));
             return;
         }
-        const bool repeat=rec.first==f && rec.stamp==id;
+        // Exact repeats need two samples. For moving damage require three
+        // consecutive independent reads of the same fault class and row.
+        ++rec.attempts;
+        rec.hits=f.state==rec.first.state && f.row==rec.first.row?rec.hits+1:1;
+        if(rec.first!=f && rec.hits<3){
+            if(rec.attempts>=4){
+                rec.first={};rec.due=now+5000;trace(rec,"inconclusive, defer");return;
+            }
+            rec.first=f;rec.sampled=now;rec.due=now+185;
+            trace(rec,"changing, confirm again"+location(f));return;
+        }
         rec.first={};
-        if(!repeat || cooldown.contains(g.path)){
-            log("Mesh check: mismatch or cooldown"+describe(g));return;
+        if(cooldown.contains(g.path)){
+            rec.suppressed=true;
+            trace(rec,"persistent during cooldown, no repeat reload"+location(f));return;
+        }
+        // Distinct game models can refer to the same pooled resource. An
+        // overlapping slice cannot be retired by reloading just this group.
+        for(auto& [model,other]:records)if(model!=g.model && rec.view.queue==other.view.queue){
+            auto& s=f.index()?rec.view.index:rec.view.vertex;
+            if(overlaps(s,other.view.vertex) || overlaps(s,other.view.index)){
+                trace(rec,"other model shares affected range, defer");
+                rec.due=now+5000;return;
+            }
         }
         // Serialize independent recoveries, but coalesce all users of a
         // shared model. Never issue an assembly from a background thread.
@@ -234,8 +290,10 @@ struct Watch {
         if(alt<0){log("Mesh check: no safe temporary piece"+describe(g));return;}
         recovery()={g,alt,now,now};
         cooldown[g.path]=now+30000;
+        review[g.path]={id,rec.change,now+15000};
+        rec.due=now+3000;
         rescanHunters.store(true);
-        log("Mesh check: confirmed, reload"+location(f)+describe(g));
+        trace(rec,"confirmed, reload requested"+location(f));
     }
     bool pump(Time now){
         auto found=records.find(job.key);
@@ -278,6 +336,14 @@ struct Watch {
     }
     void tick(Addr base,Groups& groups,Time now) {
         recovery().advance(groups,now);
+        std::erase_if(review,[&](auto& kv){
+            if(now<kv.second.until)return false;
+            if(diagnostics<96){++diagnostics;log("Mesh check: reload unverified path="+kv.first);}
+            return true;
+        });
+        for(auto& [path,check]:review)
+            if(std::none_of(groups.begin(),groups.end(),[&](auto& kv){return kv.second.path.empty() || kv.second.path==path;}))
+                check.detached=true;
         std::erase_if(cooldown,[&](auto& kv){return now>=kv.second;});
         std::erase_if(records,[&](auto& kv){return !groups.contains(kv.first);});
         for(auto& [key,g]:groups){

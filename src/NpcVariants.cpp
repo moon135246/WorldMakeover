@@ -558,8 +558,10 @@ struct Watcher {
                 }
                 if(revision(path,preset,active)!=rev){w.checked=0;continue;}
                 piece.head=rev.head;
+                piece.looseModel=rev.model.present;
                 const bool publish=!w.valid || w.rev.outfit!=rev.outfit || piece.head!=w.value.head || piece.model!=w.value.model || piece.state!=w.value.state ||
-                    piece.hidden!=w.value.hidden || piece.look!=w.value.look || piece.baseline!=w.value.baseline;
+                    piece.hidden!=w.value.hidden || piece.look!=w.value.look || piece.baseline!=w.value.baseline ||
+                    piece.looseModel!=w.value.looseModel;
                 if(!initial(scope,rev.profile) || (piece.state==VariantState::Matched && mask==plan.saved))
                     confirmed.erase(path);
                 else if(!changed && !plan.previous.empty() && mask==plan.previous)

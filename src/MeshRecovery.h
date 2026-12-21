@@ -49,7 +49,9 @@ struct Plan {
     void advance(const Groups& live,Time now) {
         if(!active(now)){group={};return;}
         auto it=live.find(group.model);
-        if(it!=live.end() && it->second.path==group.path)lastSeen=now;
+        // A partially ready hunter intentionally has a blank path. It still
+        // owns the model. Wait (bounded by active), never target it by guess.
+        if(it!=live.end() && (it->second.path.empty() || it->second.path==group.path))lastSeen=now;
     }
     int temporary(const hunter::Observation& c,uint64_t generation,const Slots& policy,
                   Time now,bool& started)const {

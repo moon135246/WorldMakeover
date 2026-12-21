@@ -14,8 +14,10 @@ void check(bool ok,const char* label) {
 }
 }
 #include "test_effective_face.inl"
+#include "test_mesh_health.inl"
 int main() {
     testEffectiveFace();
+    testMeshHealth();
     using namespace wm;
     {
         // 421810 frame boundary, including the final comparison of the
@@ -210,11 +212,43 @@ int main() {
             check(stageParts(b,&a,[&](size_t i,MountedPart&){return i==slot;},reused)==5 &&
                   reused==4,"all NPC slots preserve the other four");
         }
-        BathStage stage;
-        std::vector<std::string> paths(5);
-        check(!stage.defer(paths,false,false),"other torsos do not wait");
-        paths[1]=bathBody;paths[2]=bathArm;
-        check(!stage.defer(paths,true,true),"already mounted bath set does not wait");
+        struct Ref {Address value=1;Ref(Address,int,const std::string&,const char*){}};
+        ModelStage<Ref> stage;
+        std::vector<std::string> paths{"helm","body","arm","wst","leg"};
+        std::array<VariantPiece,5> variants{};
+        auto ready=[](auto&,Address){return true;};
+        auto busy=[](auto&,Address){return false;};
+        stage.begin(100);
+        check(!stage.defer(paths,variants,0,ready),"packed resources do not wait");
+        for(auto& v:variants)v.looseModel=true;
+        for(int t=0;t<3;++t){
+            stage.begin(100);
+            for(int i=0;i<5;++i)check(stage.defer(paths,variants,t*100,ready),"all wearers wait for the last batch");
+            stage.finish();
+            check(stage.batch.size()==std::min<size_t>(2*(t+1),5),"each shared model requested once");
+        }
+        stage.begin(100);
+        check(stage.defer(paths,variants,300,busy),"published descriptors required");
+        stage.finish();stage.begin(100);
+        check(!stage.defer(paths,variants,400,ready),"all published models may mount");
+        stage.finish();
+        check(stage.batch.empty(),"release prefetch references on mount");
+        stage.begin(100);stage.mounted.insert(paths.begin(),paths.end());
+        check(!stage.defer(paths,variants,500,busy),"existing models need no preload");
+        stage.begin(100);stage.defer(paths,variants,600,busy);stage.finish();
+        stage.begin(100);stage.finish();
+        check(stage.batch.empty(),"cancelled change releases outstanding references");
+        for(int t=0;t<3;++t){stage.begin(100);stage.defer(paths,variants,700+t*100,busy);stage.finish();}
+        stage.begin(100);check(!stage.defer(paths,variants,1550,busy),"unavailable DX12 cannot stall outfit indefinitely");
+        stage.finish();
+        auto mix=paths;
+        mix[1]="other";
+        stage.begin(100);stage.defer(paths,variants,1600,ready);stage.finish();
+        stage.begin(100);stage.defer(mix,variants,1700,ready);stage.finish();
+        check(!stage.batch.contains("body") && stage.batch.contains("other") &&
+              stage.batch.at("helm").began==1600,"change only releases obsolete preloads");
+        stage.begin(101);
+        check(stage.batch.empty(),"new resource manager invalidates outstanding preloads");
         Outfit before,after;before.sources=before.modelPaths=after.sources=after.modelPaths=paths;
         for(size_t i=0;i<5;++i)before.parts[i]=std::make_unique<MountedPart>();
         auto serial=before.parts[2]->serial;

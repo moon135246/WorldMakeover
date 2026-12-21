@@ -45,6 +45,7 @@ struct VariantPiece {
     std::shared_ptr<const VariantGeometry> geometry;
     std::shared_ptr<const std::vector<uint8_t>> baseline;
     HeadPolicy head{};
+    bool looseModel{};
 };
 struct MeshCheck {
     uint16_t vertices{},group{},material{},lod{};

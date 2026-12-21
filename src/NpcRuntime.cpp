@@ -327,37 +327,58 @@ struct Resource {
     }
     ~Resource() { if(value) engine<void(*)(Address)>(0x22174d0)(value); }
 };
-// A newly constructed child is visible to other plugins before the engine
-// submits that frame's COPY queue. Request the two heavy bath resources in
-// separate updates, retaining only model references (never actors or commands).
-// Always resolve the current rules again before binding.
-constexpr std::string_view bathBody=R"(pl\f_equip\pl106_0000\body\mod\f_body106_0000)";
-constexpr std::string_view bathArm=R"(pl\f_equip\pl106_0000\arm\mod\f_arm106_0000)";
-struct BathStage {
-    std::unique_ptr<Resource> body,arm;
-    bool preparing{};
-    bool touched{};
+// Avoid exposing newly requested geometry to every wearer in the same
+// frame as its COPY recording. Preload loose models once per render path.
+// A published stream is not proof of GPU completion; the asynchronous
+// readback still checks the attached geometry. Never wait on a GPU here.
+template<class Ref> struct ModelStage {
+    struct Request {
+        std::unique_ptr<Ref> ref;
+        ULONGLONG began{};
+        bool checked{},pending{},hold{};
+    };
+    std::map<std::string,Request> batch;
+    std::set<std::string> mounted;
+    unsigned budget{};
     Address manager{};
     void begin(Address resources) {
-        if(manager!=resources){body.reset();arm.reset();}
-        manager=resources;preparing=touched=false;
+        if(manager!=resources)batch.clear();
+        manager=resources;budget=2;mounted.clear();
+        for(auto& [_,entry]:batch)entry.checked=entry.hold=false;
     }
-    bool defer(const std::vector<std::string>& paths,bool bodyReady,bool armReady){
-        if(paths.size()!=5 || paths[1]!=bathBody)return false;
-        touched=true;
-        if(preparing)return true;
-        if(!bodyReady && !body) {
-            body=std::make_unique<Resource>(manager,0x51c4330,paths[1],".mod3");
-            return preparing=true;
+    template<class Ready>
+    bool defer(const std::vector<std::string>& paths,const std::array<VariantPiece,5>& variants,
+               ULONGLONG now,Ready ready){
+        if(paths.size()!=5)return false;
+        bool wait=false;
+        // Keep body and arms in separate batches on a full cold load.
+        for(unsigned i:{1u,0u,2u,3u,4u}){
+            const auto& path=paths[i];
+            if(!variants[i].looseModel || mounted.contains(path))continue;
+            auto it=batch.find(path);
+            if(it==batch.end()){
+                if(!budget){wait=true;continue;}
+                --budget;
+                auto ref=std::make_unique<Ref>(manager,0x51c4330,path,".mod3");
+                batch.emplace(path,Request{std::move(ref),now,true,true});
+                wait=true;continue;
+            }
+            auto& r=it->second;
+            if(!r.checked){
+                // Fall through to normal addPart error handling on failed
+                // loads and to native behavior on unsupported renderers.
+                r.pending=r.ref->value && now-r.began<650 && !ready(path,r.ref->value);
+                r.checked=true;
+            }
+            wait|=r.pending;
         }
-        if(paths[2]==bathArm && !armReady && !arm){
-            arm=std::make_unique<Resource>(manager,0x51c4330,paths[2],".mod3");
-            return preparing=true;
+        if(wait)for(const auto& path:paths){
+            if(auto it=batch.find(path);it!=batch.end())it->second.hold=true;
         }
-        return false;
+        return wait;
     }
     void finish(){
-        if(!touched || !preparing){body.reset();arm.reset();}
+        std::erase_if(batch,[&](auto& item){return !item.second.hold || mounted.contains(item.first);});
     }
 };
 bool compatible(Address child,Address parent) {
@@ -473,6 +494,12 @@ void inspectEquipment(ULONGLONG now) noexcept {
                 mesh::add(groups,item->modelPaths[i].c_str(),model,h);
             }
         }
+        // A same-size MOD3 replacement can change connectivity while the
+        // previous geometry is still mounted. Never repair across revisions.
+        if(!hot::cycle().dirty.empty())for(auto& [_,g]:groups){
+            auto original=variantCompanion(g.path.c_str());
+            if(hot::matches(hot::cycle().dirty,original?std::string_view(original):g.path))g.path.clear();
+        }
         mesh::watch().tick(gameBase,groups,now);
     }catch(...){/* a missing or changing resource must not block normal outfit updates */}
 }
@@ -496,13 +523,12 @@ void refresh() {
     // post-reload model which happens to have the same address.
     if(hot::cycle().start)mesh::watch().records.clear();
     else inspectEquipment(now);
-    static auto* prefetch=new BathStage;
+    static auto* prefetch=new ModelStage<Resource>;
     prefetch->begin(resources);
-    bool bodyReady=false,armReady=false;
-    for(const auto& [_,item]:outfits)if(item && item->full()){
-        bodyReady|=item->unit(1) && item->modelPaths[1]==bathBody;
-        armReady|=item->unit(2) && item->modelPaths[2]==bathArm;
-    }
+    // drainChanged skips affected outfits. finish() drops their unused
+    // references without restarting unrelated preloads on every drain tick.
+    for(const auto& [_,item]:outfits)if(item)
+        for(size_t i=0;i<item->count();++i)if(item->unit(i))prefetch->mounted.insert(item->modelPaths[i]);
     for(unsigned line=0;line<lines;line++) {
         Address u=at<Address>(units,0x80+line*0xf8);
         for(int step=0;u && step<4096;step++,u=at<Address>(u,0x30)) {
@@ -626,7 +652,10 @@ void refresh() {
                 bool first=fail==retries.end() || fail->second.sources!=sources ||
                            fail->second.who!=identity || fail->second.paths!=desired;
                 const bool allowed=first || now>=fail->second.next;
-                deferred=allowed && !scene && prefetch->defer(desired,bodyReady,armReady);
+                deferred=allowed && !scene && prefetch->defer(desired,variants,now,[](const auto& path,Address model){
+                    mesh::View view;
+                    return mesh::identify(gameBase,mesh::Group{path,model,{}},view);
+                });
                 if(allowed && !deferred) {
                     auto next=std::make_unique<Outfit>();
                     next->rig=identity.rig;
@@ -720,7 +749,7 @@ void refresh() {
                 else result=L"部件未就绪，暂时保留上次搭配";
             } else if(pending) result=L"正在读取部件差分…";
             else result=retries.contains(u)?L"部件或骨架不可用，保留原装":L"在场 · 等待骨架就绪";
-            if(deferred)result=L"正在准备浴场模型…";
+            if(deferred)result=L"正在准备外观模型…";
             if(waiting)result=reloading?L"正在重新加载外观…":L"正在重新载入异常部件…";
             report();
         }
