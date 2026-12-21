@@ -2,7 +2,7 @@
 
 **World Makeover** 可以给本地猎人、同场猎人和 NPC 更换整套外观，也可以分别搭配头、身、腕、腰、脚。比如让月辰酒场接待员穿【冰狼】，只把腰换成【浴场】，旁边的斗技场接待员仍穿原装。
 
-**[下载 1.1.2 安装包](https://github.com/moon135246/WorldMakeover/releases/download/v1.1.2/WorldMakeover-v1.1.2.zip)** · [发布说明](https://github.com/moon135246/WorldMakeover/releases/tag/v1.1.2) · [SHA-256](https://github.com/moon135246/WorldMakeover/releases/download/v1.1.2/SHA256SUMS-v1.1.2.txt) · [完整使用说明](发布/使用说明.md) · [更新日志](CHANGELOG.md)
+**[下载 1.1.3 安装包](https://github.com/moon135246/WorldMakeover/releases/download/v1.1.3/WorldMakeover-v1.1.3.zip)** · [发布说明](https://github.com/moon135246/WorldMakeover/releases/tag/v1.1.3) · [SHA-256](https://github.com/moon135246/WorldMakeover/releases/download/v1.1.3/SHA256SUMS-v1.1.3.txt) · [完整使用说明](发布/使用说明.md) · [更新日志](CHANGELOG.md)
 
 仅改变你在本机看到的外观。装备属性、幻化库存和其他玩家的画面保持原样，队友无需安装。支持 Windows x64，开发与验证环境为 Steam《怪物猎人：世界／冰原》15.23.00（421810）、Stracker's Loader、DX12。
 
@@ -15,12 +15,12 @@
 ### 1. 安装和打开
 
 1. 安装适用于当前游戏版本的 Stracker's Loader。
-2. 退出游戏，在 [Releases](https://github.com/moon135246/WorldMakeover/releases/latest) 下载 `WorldMakeover-v1.1.2.zip`。GitHub 自动提供的 `Source code` 只用于编译。
+2. 退出游戏，在 [Releases](https://github.com/moon135246/WorldMakeover/releases/latest) 下载 `WorldMakeover-v1.1.3.zip`。GitHub 自动提供的 `Source code` 只用于编译。
 3. 解压，把里面的 `nativePC` 合并到 `MonsterHunterWorld.exe` 所在目录。确认插件位于 `nativePC/plugins/WorldMakeover.dll`，然后从 Steam 启动游戏。
 
 | 使用环境 | 默认打开方式 |
 | --- | --- |
-| [World Plugin Hub](https://github.com/moon135246/WorldPluginHub) 1.0.0 或 0.4.0 | **Home** 或 **F9** 打开插件目录，选择「外观管理器」。精简侧栏显示「外观」 |
+| [World Plugin Hub](https://github.com/moon135246/WorldPluginHub) 1.0.3、1.0.0 或 0.4.0 | **Home** 或 **F9** 打开插件目录，选择「外观管理器」。精简侧栏显示「外观」 |
 | World Plugin Hub 0.3.1 | **F10** 打开平台，选择「外观管理器」 |
 | 没有 Hub 或平台未接入 | 游戏在前台时按 **PgUp** 打开独立面板 |
 
@@ -97,7 +97,9 @@
 
 ### 9. 常见问题
 
-**安装 MHWI-HelmFace 后，为什么换装停在「已就绪 0 / 5 件」？** 部分外观会把头部模型挂到脸部槽。请升级到 1.1.2 或更新版本，让外观管理器识别这种挂载方式并继续装配其余部件。
+**女猎人可以用【隆】吗？** 可以。1.1.3 会选择这套外观实际提供的模型。旧版如果已经选了【隆】并在选档时闪退，先退出游戏并更新插件，保留原有搭配即可。
+
+**使用 MHWI-HelmFace 时换装卡住怎么办？** 1.1.2 开始支持挂到脸部槽的头模。1.1.3 还会在切换时重新核对挂载，避免读取刚卸下的头模。请确认外观 MOD 的配套文件已安装完整。
 
 **需要差分管理器吗？** 普通换装可独立使用。已有 [世界版差分管理器](https://github.com/moon135246/ArmorVariantManager-World) 的预设时，NPC 会按实际穿着的部件读取，混搭也可用。无需在差分管理器里另建 NPC 编辑目标。
 
@@ -120,7 +122,7 @@
 
 ## 更新日志
 
-**1.1.2** 修复了部分 MHWI-HelmFace 外观卡在首件的问题，也让「选择存档」界面的预览猎人穿上本机搭配。详见[更新日志](CHANGELOG.md)。
+**1.1.3** 修复切换【隆】时的闪退和换装时读取旧头模的问题，恢复新版差分预设对 NPC 的显隐同步，并改善与 MHWSS、MHW-DLSS4 的兼容性。详见[更新日志](CHANGELOG.md)。
 
 ## 致谢
 
