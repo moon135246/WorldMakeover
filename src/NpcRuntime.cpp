@@ -3,6 +3,7 @@
 #include "MeshWatch.h"
 #include "HotReload.h"
 #include "FacePeers.h"
+#include "CostumeCover.h"
 #include "EffectiveFace.h"
 #include "NpcVariants.h"
 #include "WorldDiffParts.h"
@@ -247,6 +248,10 @@ bool hideMesh(Address object) {
     Address kind=at<Address>(object,0);
     bool child=kind==gameBase+0x349fc20;
     bool face=faceType(kind);
+    if(face && !sceneFace(kind)){
+        auto covers=hunter::coveredPortraits.load();
+        if(covers && covers->hides(object,GetTickCount64()))return true;
+    }
     if(kind==gameBase+0x3505e98) {
         // Eye reflections are separate uModel units. A resource path alone
         // would hide unrelated NPCs and hunters sharing the same material.

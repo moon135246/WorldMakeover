@@ -55,3 +55,49 @@ void costumeAssembly(Game& g){
     g.cfg.self=follow;g.run(500);expect(g.me,wolf,{7,55},'f');
     passed("ordinary face preserved on a dedicated body-only change");
 }
+void costumeCoverage(Game& g){
+    for(auto& row:costumes){
+        g.reset(wolf);g.join(5,bath,'m');g.stable();
+        g.cfg.self=modelSuit(row.family)->ids;g.request(all(copyLocal));g.run(900);
+        for(int seat:{g.me,5}){
+            auto& h=g.players[seat];
+            auto& face=h.unit(7);auto& model=h.models[7];
+            face.resize(0x1100);put(h.ctrl,0x3f0,address(face));
+            put(face,0,g.base+0x3451520);put(face,0x998,address(h.actor));
+            put(model.table,0xa8,address(model.rows));put(model.table,0xb0,162u);
+            auto real=facePath(row.sex,row.face);model.path(real);
+            auto o=g.scheduler.capture[seat];auto v=g.view.rows[seat];
+            VariantPiece head,arm;
+            head.head={true,true,true};
+            arm.looseModel=arm.look.face=true;
+            arm.faceMesh={1,0,150,50,0,0,0};
+            auto find=[&](const char* path){
+                if(!std::strcmp(path,o.parts[0].path))return head;
+                if(!std::strcmp(path,o.parts[2].path))return arm;
+                return VariantPiece{};
+            };
+            auto pick=[&]{return costumeCover(o,v,find);};
+            auto c=pick();
+            check(c && c->carrier==2 && c->matches(address(face)),"cover attached costume portrait");
+            CostumeCovers table{1000,{*c}};
+            check(table.hides(address(face),999) && !table.hides(address(face),1000) &&
+                  !table.hides(address(h.unit(2)),999),"exact owner and unit during the lease");
+            head.head.hideFace=false;check(!pick(),"hair-only EVHL keeps original face");
+            head.head.hideFace=true;head.customPortrait=true;check(!pick(),"keyed independent face has priority");
+            head.customPortrait=false;arm.look.face=false;check(!pick(),"hidden equipment face keeps native");
+            arm.look.face=true;arm.looseModel=false;check(!pick(),"no replacement model");
+            arm.looseModel=true;arm.state=VariantState::Loading;check(!pick(),"pending replacement");
+            arm.state=VariantState::Original;o.parts[0].helm.stub=1;check(!pick(),"HelmFace owns its slot");
+            o.parts[0].helm.stub=0;v.policy[0]=-1;check(!pick(),"untouched head");
+            v=g.view.rows[seat];check(bool(pick()),"restored binding");
+            put(h.models[2].rows,32,153u);check(!pick() && !c->matches(address(face)),"changed live row");
+            put(h.models[2].rows,32,150u);model.path(facePath(row.sex,0));
+            check(!pick() && !c->matches(address(face)),"same address changed to ordinary face");
+            model.path(real);h.busy(true);check(!c->matches(address(face)),"native transition");
+            h.busy(false);put(face,0x998,P{});check(!c->matches(address(face)),"detached portrait");
+            put(face,0x998,address(h.actor));check(c->matches(address(face)),"attachment restored");
+            if(seat==5){g.leave(seat);check(!c->matches(address(face)),"departed peer");}
+        }
+    }
+    passed("eight costume faces x local and remote, EVHL + live replacement row, ownership and expiry");
+}

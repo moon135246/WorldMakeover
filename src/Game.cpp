@@ -3,6 +3,7 @@
 #include "HunterSchedule.h"
 #include "HunterVariants.h"
 #include "FacePeers.h"
+#include "CostumeCover.h"
 #include "safetyhook.hpp"
 #include <algorithm>
 #include <cstring>
@@ -109,6 +110,26 @@ std::vector<hunter::FacePeer> hunter::facePeers(const Rules& config) {
     return targets;
 }
 void flushHunterLog() {hunter::flushSummary();}
+static void updateCostumeCovers(const RosterView& views,ULONGLONG now){
+    std::shared_ptr<hunter::CostumeCovers> next;
+    auto previous=hunter::coveredPortraits.load();
+    if(views.self>=0)for(int i=0;i<16;i++){
+        auto& o=schedule.capture[i];
+        auto& v=views.rows[i];
+        if(!v.generation || v.generation!=schedule.entries[i].generation || o.owner!=schedule.entries[i].owner)continue;
+        if(auto c=hunter::costumeCover(o,v,npcVariant)){
+            if(!next)next=std::make_shared<hunter::CostumeCovers>();
+            next->expires=now+1500;
+            next->items.push_back(*c);
+            if(!previous || std::none_of(previous->items.begin(),previous->items.end(),[&](auto& p){
+                return p.unit==c->unit && p.model==c->model && p.piece.unit==c->piece.unit &&
+                       p.piece.resource==c->piece.resource && p.mesh==c->mesh;
+            }))log("Costume portrait covered "+std::string(c->path)+" by "+c->piece.path+
+                   " row="+std::to_string(c->mesh.row));
+        }
+    }
+    if(previous || next)hunter::coveredPortraits.store(std::move(next));
+}
 static bool hunterModelExists(const std::string& path){
     std::error_code ec;
     if(fs::is_regular_file(nativeRoot/(path+".mod3"),ec))return true;
@@ -134,6 +155,7 @@ void updateLoadedPeers() {
     static auto* files=new hot::Directory;
     files->poll(now,[&](std::string path){hot::cycle().mark(std::move(path),now);});
     auto views=schedule.poll(base,*config,batch);
+    updateCostumeCovers(views,now);
     // Log only preview transitions; never log the save name or token.
     static uint64_t previewGeneration{};
     static unsigned previewStatus{};

@@ -192,10 +192,22 @@ Bytes readTables(const fs::path& file,uintmax_t size) {
     require(bool(in.read(reinterpret_cast<char*>(bytes.data())+320,len-320)));
     return bytes;
 }
-PieceLook readAppearance(const fs::path& file,uintmax_t size) {
+FaceMesh visibleFace(const Geometry& g,const VariantGeometry& info,std::span<const uint8_t> mask){
+    if(g.meshes.size()!=info.traits.size() || (!mask.empty() && mask.size()!=g.meshes.size()))return {};
+    for(unsigned i=0;i<g.meshes.size();i++){
+        if(!(info.traits[i]&VariantGeometry::Face) || (!mask.empty() && mask[i]))continue;
+        auto& m=g.meshes[i];
+        return {unsigned(g.meshes.size()),i,m.indices,m.vertices,m.group,m.material,m.lod};
+    }
+    return {};
+}
+PieceLook readAppearance(const fs::path& file,uintmax_t size,FaceMesh* face=nullptr) {
     auto bytes=readTables(file,size);
     auto material=file;material.replace_extension(".mrl3");
-    return inspectGeometry(bytes,geometry(bytes),materialHints(material)).look({});
+    auto g=geometry(bytes);
+    auto info=inspectGeometry(bytes,g,materialHints(material));
+    if(face)*face=visibleFace(g,info,{});
+    return info.look({});
 }
 struct Ruleset {
     std::set<unsigned> hiddenMeshes,shownMeshes,hiddenMaterials;
@@ -334,7 +346,7 @@ bool initial(const std::string& scope,const FileTime& revision){
     return it!=initialProfiles.end() && revision.present && it->second==revision;
 }
 std::atomic<bool> refreshPending{};
-struct Revision {FileTime profile,model,material;bool enabled{},bridge{};HeadPolicy head{};uint64_t outfit{};bool operator==(const Revision&) const=default;};
+struct Revision {FileTime profile,model,material;bool enabled{},bridge{};HeadPolicy head{};uint64_t outfit{};bool customPortrait{};bool operator==(const Revision&) const=default;};
 bool enabled(const fs::path& root) {
     std::ifstream in(root/L"Settings.cfg");if(!in)return true;
     std::string magic,tag;unsigned version;bool active;
@@ -510,7 +522,13 @@ struct Watcher {
     ULONGLONG nextDisk{};
     bool enabledDisk=true;
     Revision revision(const std::string& path,const fs::path& preset,bool active) const {
-        return {fileTime(preset),fileTime(nativeRoot/(path+".mod3")),fileTime(nativeRoot/(path+".mrl3")),active,active && parts::supported(path),headVeto(path),hot::revision(path)};
+        Revision r{fileTime(preset),fileTime(nativeRoot/(path+".mod3")),fileTime(nativeRoot/(path+".mrl3")),active,active && parts::supported(path),headVeto(path),hot::revision(path)};
+        if(r.head.hideFace)if(auto row=hunter::costume(scopeOf(path))){
+            // Dedicated face replacements (including keyed ones) own that slot.
+            std::error_code ec;
+            r.customPortrait=fs::exists(nativeRoot/(hunter::facePath(row->sex,row->face)+".mod3"),ec) || bool(ec);
+        }
+        return r;
     }
     void poll(const std::vector<std::string>& paths,ULONGLONG now,const npcLive::Shared* live,const npcLive::Local& local) {
         if(now>=nextDisk){enabledDisk=enabled(root);nextDisk=now+90;}
@@ -552,16 +570,19 @@ struct Watcher {
                         piece=w.value;
                     else if(!changed || std::find(mask.begin(),mask.end(),1)!=mask.end())
                         piece=render(path,rev,plan,mask);
+                    if(plan.info)piece.faceMesh=visibleFace(plan.geometry,*plan.info,mask);
                 }else if(rev.model.present){
-                    try{piece.look=readAppearance(nativeRoot/(path+".mod3"),rev.model.size);}
+                    try{piece.look=readAppearance(nativeRoot/(path+".mod3"),rev.model.size,&piece.faceMesh);}
                     catch(const std::exception&){} catch(const BadData&){}
                 }
                 if(revision(path,preset,active)!=rev){w.checked=0;continue;}
                 piece.head=rev.head;
+                piece.customPortrait=rev.customPortrait;
                 piece.looseModel=rev.model.present;
                 const bool publish=!w.valid || w.rev.outfit!=rev.outfit || piece.head!=w.value.head || piece.model!=w.value.model || piece.state!=w.value.state ||
                     piece.hidden!=w.value.hidden || piece.look!=w.value.look || piece.baseline!=w.value.baseline ||
-                    piece.looseModel!=w.value.looseModel;
+                    piece.looseModel!=w.value.looseModel || piece.faceMesh!=w.value.faceMesh ||
+                    piece.customPortrait!=w.value.customPortrait;
                 if(!initial(scope,rev.profile) || (piece.state==VariantState::Matched && mask==plan.saved))
                     confirmed.erase(path);
                 else if(!changed && !plan.previous.empty() && mask==plan.previous)

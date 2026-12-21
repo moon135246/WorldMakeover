@@ -1,6 +1,7 @@
 // Synthetic controller and roster only. No game files or recorded player data.
 #include "HunterFixture.h"
 #include "../src/FacePeers.h"
+#include "../src/CostumeCover.h"
 #include "MixedRoster.h"
 #include <cmath>
 using namespace fixture;
@@ -366,6 +367,7 @@ int wmain(int argc,wchar_t** argv) {
     try{
         if(argc!=2 || !fs::path(argv[1]).is_absolute())return 2;
         settingsDir=argv[1];Game game;
+        costumeCoverage(game);
         costumeAssembly(game);savePreview(game);faceHelm(game);hotReload(game);faceSettings(game);meshRecovery(game);recovery(game);delayed(game);splitSex(game);loading(game);lifecycle(game);personal(game);pressure(game);slowPressure(game);timed(game);mixedLobby(game);
         return 0;
     } catch(const std::exception& e){std::cerr<<"FAIL "<<e.what()<<'\n';return 1;}

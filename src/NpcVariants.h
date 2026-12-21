@@ -37,6 +37,13 @@ inline HeadPolicy headPolicy(std::span<const uint8_t> h,uint64_t length){
     bool hide=h[12]==0 && h[13]==0 && h[14]==128 && h[15]==127;
     return {hide,hide || h[93]!=0,h[92]!=0};
 }
+// A visible face in an equipment MOD3. Verify the corresponding live row
+// before using its coverage to suppress a separate costume portrait.
+struct FaceMesh {
+    unsigned count{},row{},indices{};
+    uint16_t vertices{},group{},material{},lod{};
+    bool operator==(const FaceMesh&) const=default;
+};
 struct VariantPiece {
     std::string model; // Empty uses the original resource.
     VariantState state=VariantState::Original;
@@ -46,6 +53,8 @@ struct VariantPiece {
     std::shared_ptr<const std::vector<uint8_t>> baseline;
     HeadPolicy head{};
     bool looseModel{};
+    FaceMesh faceMesh{};
+    bool customPortrait{};
 };
 struct MeshCheck {
     uint16_t vertices{},group{},material{},lod{};

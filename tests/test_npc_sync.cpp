@@ -40,6 +40,9 @@ static void testMaterialLookup(const fs::path& root){
     }
     auto g=geometry(raw);
     auto info=inspectGeometry(raw,g,parseMaterialHints(m));
+    check(visibleFace(g,info,Mask{1,1,0})==FaceMesh{3,2,3600,1500,0,2,0} &&
+          !visibleFace(g,info,Mask{0,0,1}).count && !visibleFace(g,info,Mask{0,0}).count,
+          "only visible faces with a complete mask witness costume coverage");
     auto onlyCloth=info.look(Mask{0,1,1}),onlyHair=info.look(Mask{1,0,1}),onlyFace=info.look(Mask{1,1,0});
     check(!onlyCloth.face && !onlyCloth.hair && onlyHair.hair && !onlyHair.face &&
           onlyFace.face && !onlyFace.hair && !info.look(Mask{1,1,1}).face,
@@ -62,13 +65,31 @@ static void testMaterialLookup(const fs::path& root){
     watch.poll({base},1000,nullptr,{});
     auto& piece=watch.watched.at(base).value;
     check(piece.state==VariantState::Original && piece.look.face && piece.look.hair,"numbered face works without a preset");
+    check(piece.faceMesh.row==2 && piece.faceMesh.count==3,"face witness without a preset");
     auto bad=m;bad.resize(49);writeModel(mrl,bad);watch.poll({base},1200,nullptr,{});
     check(!piece.look.face && !piece.look.hair,"truncated MRL falls back to original visibility");
+    check(!piece.faceMesh.count,"material reload drops stale witness");
     writeModel(mrl,m);watch.poll({base},1400,nullptr,{});
     check(piece.look.face && piece.look.hair,"material-only reload updates NPC coverage");
     memset(raw.data()+table,0,128);memcpy(raw.data()+table,"Skin_Face",9);
     writeModel(mod,raw);writeModel(mrl,bad);
     check(readAppearance(mod,raw.size()).face,"named face still works with an unsupported MRL");
+    auto helm=armorPath("pl131_0000",0,'f');
+    auto evhl=root/(helm+".evhl"),portrait=root/(hunter::facePath('f',4)+".mod3");
+    fs::create_directories(evhl.parent_path());fs::create_directories(portrait.parent_path());
+    Bytes policy(100+753);
+    uint8_t header[]={1,16,9,24,'E','V','H','L',37,0,0,0,0,0,128,127};
+    memcpy(policy.data(),header,sizeof(header));policy[92]=policy[93]=policy[94]=1;
+    writeModel(evhl,policy);
+    watch.poll({helm},1700,nullptr,{});
+    auto& h=watch.watched.at(helm).value;
+    check(h.head.hideFace && !h.customPortrait,"complete crossover EVHL");
+    writeModel(portrait,raw);watch.poll({helm},1800,nullptr,{});
+    check(h.customPortrait,"separate face mod hot installed");
+    fs::remove(portrait);watch.poll({helm},1900,nullptr,{});
+    check(!h.customPortrait,"separate face mod hot removed");
+    policy.pop_back();writeModel(evhl,policy);watch.poll({helm},2000,nullptr,{});
+    check(!h.head.hideFace,"broken EVHL cannot hide a portrait");
     (void)npcVariantsChanged();
 }
 int wmain(int argc,wchar_t** argv)try{
