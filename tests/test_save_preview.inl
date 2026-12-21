@@ -33,6 +33,39 @@ void savePreview(Game& g){
     check(readScene(g.base,&donor)!=Presence::Present,"preview became a face donor");
     auto first=g.scheduler.capture[0].owner;
     check(ownerCurrent(first),"missing live preview");
+    {
+        // A retired GUI entry must not abort enumeration before a live row.
+        void* dead=VirtualAlloc(nullptr,4096,MEM_RESERVE|MEM_COMMIT,PAGE_NOACCESS);
+        check(dead!=nullptr,"unreadable window allocation");
+        put(table,8,reinterpret_cast<P>(dead));
+        Scene found{};
+        bool valid=readScene(g.base,&found,true)==Presence::Present && found==first.scene;
+        put(table,8,P{});VirtualFree(dead,0,MEM_RELEASE);
+        check(valid,"stale UI entry suppressed a valid selector");
+        passed("unreadable window before valid save selector");
+    }
+    {
+        // A caught access violation would still trip the guard page. Assert
+        // that stale scene validation never touches a former avatar at all.
+        void* old=VirtualAlloc(nullptr,4096,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE|PAGE_GUARD);
+        check(old!=nullptr,"guard allocation");
+        Scene stale=first.scene;
+        stale.local=reinterpret_cast<P>(old);
+        bool previewGone=!sceneCurrent(stale);
+        stale.selection={};
+        bool playerGone=!sceneCurrent(stale);
+        put(g.roster,0x58,stale.local);
+        put(g.globals,0x51c4640,P{});
+        Scene missing{};
+        bool selectorGone=readScene(g.base,&missing,true)==Presence::Empty;
+        put(g.globals,0x51c4640,address(gui));
+        put(g.roster,0x58,first.scene.local);
+        MEMORY_BASIC_INFORMATION info{};
+        bool untouched=VirtualQuery(old,&info,sizeof(info)) && (info.Protect&PAGE_GUARD);
+        VirtualFree(old,0,MEM_RELEASE);
+        check(previewGone && playerGone && selectorGone && untouched,"read a retired hunter during scene transition");
+        passed("retired preview, gameplay owner and hidden selector never read stale avatar");
+    }
     auto generation=v.generation;
     put(p.actor,0x14,0x11u);
     check(!ownerCurrent(first),"hidden avatar still usable");

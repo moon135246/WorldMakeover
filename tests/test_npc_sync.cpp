@@ -109,6 +109,30 @@ int wmain(int argc,wchar_t** argv)try{
         auto head=R"(pl\f_equip\pl105_0000\helm\mod\f_helm105_0000)";
         check(resolveProfile(head,normal,names,rows).state==VariantState::Unlisted,"no helmet in set");
         check(resolveProfile(path,normal,names,rows).state==VariantState::Matched,"body in set");
+        // WorldDiff 2.x adds shape libraries (150) and group members (151).
+        // They count towards ROWS but never claim a visibility rule.
+        auto shapePreset=[&](unsigned format,unsigned doc) {
+            std::ostringstream f;
+            f<<"WorldDiffProfile "<<format<<"\nSOURCE "<<std::quoted(scope)
+             <<"\nSTAMP "<<std::quoted(path)<<" "<<geometry(raw).stamp
+             <<"\nDOCUMENT\nWorldDiffEquipment "<<doc<<" ROWS 8\n"
+             <<"NEXTID 5\nGROUP 1 \"Main\" "<<std::quoted(scope)<<" 1 0 3 2 0 -1\n"
+             <<"RULE 1 0 0 1 "<<std::quoted(path)<<" 1\nPRESET 1 2 \"Default\"\n"
+             <<"RULE 1 2 0 1 "<<std::quoted(path)<<" 0\nPRESET 1 3 \"Last\"\n"
+             <<"GROUP 4 \"Shape\" "<<std::quoted(scope)<<" 0 0 0 0 0 -1\n";
+            if(doc==150)f<<"KGLIB "<<std::quoted(scope)<<" 1\n";
+            else f<<"SHMEMBER 4 5 \"\" \"\" \"Smile\" 0\n";
+            return f.str();
+        };
+        for(auto version:{150u,151u}){
+            auto text=shapePreset(version,version);
+            check(hides(text,true)==1 && hides(text,false)==2,"shape records preserve NPC startup and working masks");
+            check(resolveProfile(path,text,names,rows).state==VariantState::Matched,"hunter reads shape-enabled equipment");
+            text.pop_back();
+            check(resolveProfile(path,text,names,rows).state==VariantState::Error,"incomplete shape row rejected");
+        }
+        check(resolveProfile(path,shapePreset(152,151),names,rows).state==VariantState::Error &&
+              resolveProfile(path,shapePreset(151,152),names,rows).state==VariantState::Error,"future WDP headers rejected");
         rows[2]=71;
         check(resolveProfile(path,normal,names,rows).state==VariantState::Mismatch,"body stamp mismatch");
     }

@@ -254,8 +254,10 @@ Profile readProfile(std::istream& input,const std::string& scope,const std::stri
             // only once all declared non-empty records have a final newline.
             if(expected)require(entries<=expected && !input.eof());
         }
+        // Formats 150/151 add shape libraries and shape members only.
+        // Count those rows for snapshot integrity. WorldDiff owns their values.
         if(!format){
-            constexpr unsigned known[]={104,107,108,109,110,115,117,122,128,140,141,142,143,144,149};
+            constexpr unsigned known[]={104,107,108,109,110,115,117,122,128,140,141,142,143,144,149,150,151};
             require(tag=="WorldDiffProfile" && bool(row>>format) && std::find(std::begin(known),std::end(known),format)!=std::end(known));
         }else if(!p.document){
             if(tag=="SOURCE"){require(!p.source && bool(row>>std::quoted(name)) && name==scope);p.source=true;}
@@ -266,7 +268,7 @@ Profile readProfile(std::istream& input,const std::string& scope,const std::stri
                 if(model==path)require(p.bindings.emplace(index,std::array<unsigned,4>{hash,vertices,indices,lod}).second);
             }else if(tag=="DOCUMENT")p.document=true;
         }else if(!doc){
-            constexpr unsigned known[]={103,104,107,108,109,110,115,117,122,128,142,143,144,149};
+            constexpr unsigned known[]={103,104,107,108,109,110,115,117,122,128,142,143,144,149,150,151};
             require((tag=="WorldDiffEquipment"||tag=="WorldDiffInternal")&&bool(row>>doc)&&std::find(std::begin(known),std::end(known),doc)!=std::end(known));
             if(tag=="WorldDiffEquipment"){
                 std::string marker,extra;

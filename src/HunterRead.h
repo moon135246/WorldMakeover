@@ -82,9 +82,18 @@ struct Observation {
 };
 // Called inside the guarded scene reads below. Both the title selector
 // and its displayed hunter are required. Empty save rows keep the window.
+// The GUI registry may contain retired entries. Copy only the header so
+// one unreadable candidate cannot abort enumeration or fault in a renderer.
+inline bool previewHeader(Addr object,Addr type,unsigned mask) {
+    struct Header {Addr vtable;unsigned reserved[3],flags;};
+    static_assert(offsetof(Header,flags)==0x14);
+    Header h{};SIZE_T read{};
+    return object>=0x10000 &&
+           ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(object),&h,sizeof(h),&read) &&
+           read==sizeof(h) && h.vtable==type && (h.flags&mask)==mask;
+}
 inline bool visibleSelector(Addr base,Addr window) {
-    return window>=0x10000 && get<Addr>(window)==base+0x3487740 &&
-           (get<unsigned>(window,0x14)&0x10);
+    return previewHeader(window,base+0x3487740,0x10);
 }
 inline bool selectionCurrent(const Scene& s) {
     auto& w=s.selection;
@@ -93,14 +102,16 @@ inline bool selectionCurrent(const Scene& s) {
     auto count=get<unsigned>(w.gui,0x268),capacity=get<unsigned>(w.gui,0x26c);
     return w.index<count && count<=capacity && capacity<=4096 &&
            get<Addr>(w.table,8*w.index)==w.window && visibleSelector(s.base,w.window) &&
-           get<Addr>(s.roster,0x58)==s.local && (get<unsigned>(s.local,0x14)&0x12)==0x12;
+           get<Addr>(s.roster,0x58)==s.local;
 }
 inline bool sceneCurrent(const Scene& s) {
     __try {
-        return s.roster && s.local && get<Addr>(s.base,0x50139a0)==s.manager &&
-               get<Addr>(s.base,0x500eca0)==s.roster && get<Addr>(s.roster)==s.base+0x33fe5b0 &&
-               get<Addr>(s.local)==s.base+0x34a6d18 &&
-               (s.preview()?selectionCurrent(s):s.manager && get<Addr>(s.manager,0x50)==s.local);
+        // The selector and the roster can outlive the avatar. Validate the
+        // live owner before touching a cached actor, including during a mesh scan.
+        if(!s.base || !s.roster || !s.local || get<Addr>(s.base,0x50139a0)!=s.manager ||
+           get<Addr>(s.base,0x500eca0)!=s.roster || get<Addr>(s.roster)!=s.base+0x33fe5b0)return false;
+        if(s.preview())return selectionCurrent(s) && previewHeader(s.local,s.base+0x34a6d18,0x12);
+        return s.manager && get<Addr>(s.manager,0x50)==s.local && get<Addr>(s.local)==s.base+0x34a6d18;
     } __except(EXCEPTION_EXECUTE_HANDLER) {return false;}
 }
 // Only the outfit scheduler opts into the preview. A save avatar must
@@ -114,8 +125,7 @@ inline Presence readScene(Addr game,Scene* s,bool allowPreview=false) {
         if(s->local)return sceneCurrent(*s)?Presence::Present:Presence::Unknown;
         if(!allowPreview || get<Addr>(s->roster)!=game+0x33fe5b0)return Presence::Empty;
         auto avatar=get<Addr>(s->roster,0x58);
-        if(!avatar || get<Addr>(avatar)!=game+0x34a6d18 ||
-           (get<unsigned>(avatar,0x14)&0x12)!=0x12)return Presence::Empty;
+        if(!avatar)return Presence::Empty;
         auto gui=get<Addr>(game,0x51c4640);
         if(!gui)return Presence::Empty;
         auto table=get<Addr>(gui,0x278);
@@ -124,8 +134,11 @@ inline Presence readScene(Addr game,Scene* s,bool allowPreview=false) {
         for(unsigned i=0;i<count;i++){
             auto window=get<Addr>(table,i*8);
             if(!visibleSelector(game,window))continue;
-            s->local=avatar;s->selection={gui,table,window,i};
-            return sceneCurrent(*s)?Presence::Present:Presence::Unknown;
+            Scene candidate=*s;
+            candidate.local=avatar;candidate.selection={gui,table,window,i};
+            if(!sceneCurrent(candidate))return Presence::Empty;
+            *s=candidate;
+            return Presence::Present;
         }
         return Presence::Empty;
     } __except(EXCEPTION_EXECUTE_HANDLER) {return Presence::Unknown;}

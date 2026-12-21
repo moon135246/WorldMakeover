@@ -70,9 +70,27 @@ inline bool matches(const View& v,const Layout& layout) noexcept {
         return true;
     }__except(EXCEPTION_EXECUTE_HANDLER){return false;}
 }
-template<class T> bool retain(T* p,T** out) noexcept {
-    __try{return p && SUCCEEDED(p->QueryInterface(IID_PPV_ARGS(out))) && *out==p;}
-    __except(EXCEPTION_EXECUTE_HANDLER){return false;}
+// A proxy may return a different interface pointer. Compare controlling
+// IUnknown identities, never adapter names or LUIDs. Continue calling the
+// game's original object, including its queue wrapper, on the verified path.
+inline bool identical(IUnknown* a,IUnknown* b) {
+    if(!a || !b)return false;
+    if(a==b)return true;
+    ComPtr<IUnknown> x,y;
+    return SUCCEEDED(a->QueryInterface(IID_PPV_ARGS(&x))) && x &&
+           SUCCEEDED(b->QueryInterface(IID_PPV_ARGS(&y))) && x.Get()==y.Get();
+}
+template<class T> bool retain(T* p,ComPtr<T>& out) noexcept {
+    __try{
+        if(!p || FAILED(p->QueryInterface(IID_PPV_ARGS(&out))) || !out)return false;
+        if(p==out.Get())return true;
+        if(!identical(p,out.Get()))return false;
+        out=p;
+        return true;
+    }__except(EXCEPTION_EXECUTE_HANDLER){return false;}
+}
+inline bool deviceOf(ID3D12DeviceChild* child,ComPtr<ID3D12Device>& owner) {
+    return child && SUCCEEDED(child->GetDevice(IID_PPV_ARGS(&owner))) && owner;
 }
 struct Readback {
     ComPtr<Queue> queue;
@@ -81,13 +99,11 @@ struct Readback {
     ComPtr<ID3D12GraphicsCommandList> list;
     ComPtr<ID3D12Fence> fence;
     ComPtr<Buffer> vertex,index,dest;
-    bool marked{};
-    bool same(const Stream& s,ComPtr<Buffer>& owned) {
-        if(!retain(s.resource,owned.GetAddressOf()))return false;
-        ComPtr<ID3D12Device> d;
+    bool marked{},viaChild{};
+    bool same(const Stream& s,ComPtr<Buffer>& owned,ComPtr<ID3D12Device>& owner) {
+        if(!retain(s.resource,owned) || !deviceOf(owned.Get(),owner))return false;
         auto desc=owned->GetDesc();
-        return SUCCEEDED(owned->GetDevice(IID_PPV_ARGS(&d))) && d.Get()==device.Get() &&
-               desc.Dimension==D3D12_RESOURCE_DIMENSION_BUFFER && s.length && s.length<=maxGeometry &&
+        return desc.Dimension==D3D12_RESOURCE_DIMENSION_BUFFER && s.length && s.length<=maxGeometry &&
                desc.Width>=UINT64(s.offset)+s.length && (s.pooled || (!s.offset && desc.Width<=s.length+65536)) &&
                s.address>s.offset && owned->GetGPUVirtualAddress()==s.address-s.offset;
     }
@@ -96,8 +112,10 @@ struct Readback {
         if(!vb || !ib || vb!=v.vertex.length || ib>v.index.length ||
            (v.vertex.resource==v.index.resource && UINT64(v.vertex.offset)+vb>v.index.offset &&
             UINT64(v.index.offset)+v.index.length>v.vertex.offset))return false;
-        if(!retain(v.queue,queue.GetAddressOf())||queue->GetDesc().Type!=D3D12_COMMAND_LIST_TYPE_DIRECT ||
-           FAILED(queue->GetDevice(IID_PPV_ARGS(&device))) || !same(v.vertex,vertex) || !same(v.index,index))return false;
+        ComPtr<ID3D12Device> vd,id;
+        if(!retain(v.queue,queue) || queue->GetDesc().Type!=D3D12_COMMAND_LIST_TYPE_DIRECT ||
+           !deviceOf(queue.Get(),device) || !same(v.vertex,vertex,vd) || !same(v.index,index,id) ||
+           !identical(vd.Get(),id.Get()))return false;
         D3D12_HEAP_PROPERTIES heap{};heap.Type=D3D12_HEAP_TYPE_READBACK;
         heap.CreationNodeMask=heap.VisibleNodeMask=1;
         D3D12_RESOURCE_DESC desc{};desc.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER;
@@ -105,10 +123,16 @@ struct Readback {
         desc.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
         constexpr auto direct=D3D12_COMMAND_LIST_TYPE_DIRECT;
         if(FAILED(device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&desc,D3D12_RESOURCE_STATE_COPY_DEST,
-                                                  nullptr,IID_PPV_ARGS(&dest))) ||
-           FAILED(device->CreateFence(0,D3D12_FENCE_FLAG_NONE,IID_PPV_ARGS(&fence))) ||
-           FAILED(device->CreateCommandAllocator(direct,IID_PPV_ARGS(&allocator))) ||
-           FAILED(device->CreateCommandList(0,direct,allocator.Get(),nullptr,IID_PPV_ARGS(&list))))return false;
+                                                  nullptr,IID_PPV_ARGS(&dest))) || !dest)return false;
+        // Some queue devices wrap D3D12 while resources expose the underlying
+        // device. Our own READBACK is created through this exact queue device.
+        // Require both source buffers to agree with its owner before recording.
+        ComPtr<ID3D12Device> dd;
+        if(!deviceOf(dest.Get(),dd) || !identical(vd.Get(),dd.Get()))return false;
+        viaChild=!identical(vd.Get(),device.Get());
+        if(FAILED(device->CreateFence(0,D3D12_FENCE_FLAG_NONE,IID_PPV_ARGS(&fence))) || !fence ||
+           FAILED(device->CreateCommandAllocator(direct,IID_PPV_ARGS(&allocator))) || !allocator ||
+           FAILED(device->CreateCommandList(0,direct,allocator.Get(),nullptr,IID_PPV_ARGS(&list))) || !list)return false;
         list->CopyBufferRegion(dest.Get(),0,vertex.Get(),v.vertex.offset,vb);
         list->CopyBufferRegion(dest.Get(),vb,index.Get(),v.index.offset,ib);
         if(FAILED(list->Close()))return false;
@@ -179,7 +203,8 @@ struct Watch {
     std::map<std::string,Time> cooldown;
     uint64_t serial{};
     Work job;
-    unsigned reports{};
+    unsigned reports{},rejected{};
+    bool reportedChild{};
     void report(Record& rec,Fault f,Time now) {
         auto& g=rec.group;
         rec.due=now+60000;
@@ -225,7 +250,14 @@ struct Watch {
             }
             job.layout=std::make_shared<Layout>(std::move(data));
             job.flight=std::make_unique<Readback>();
-            if(!job.flight->start(r->view,*job.layout)){job.flight.reset();return true;}
+            if(!job.flight->start(r->view,*job.layout)){
+                if(rejected<4){log("Mesh check: DX12 readback unavailable"+describe(r->group));++rejected;}
+                job.flight.reset();return true;
+            }
+            if(job.flight->viaChild && !reportedChild){
+                reportedChild=true;
+                log("Mesh check: DX12 resource owner verified through queue-created readback");
+            }
             return false;
         }
         if(job.flight){
