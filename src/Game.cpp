@@ -117,9 +117,10 @@ static void updateCostumeCovers(const RosterView& views,ULONGLONG now){
         auto& o=schedule.capture[i];
         auto& v=views.rows[i];
         if(!v.generation || v.generation!=schedule.entries[i].generation || o.owner!=schedule.entries[i].owner)continue;
-        if(auto c=hunter::costumeCover(o,v,npcVariant)){
+        auto c=hunter::costumeCover(o,v,npcVariant,now);
+        if(!c && previous)c=previous->retain(o,v,npcVariant,now);
+        if(c){
             if(!next)next=std::make_shared<hunter::CostumeCovers>();
-            next->expires=now+1500;
             next->items.push_back(*c);
             if(!previous || std::none_of(previous->items.begin(),previous->items.end(),[&](auto& p){
                 return p.unit==c->unit && p.model==c->model && p.piece.unit==c->piece.unit &&

@@ -15,7 +15,8 @@ void check(bool ok,const char* label) {
 }
 #include "test_effective_face.inl"
 #include "test_mesh_health.inl"
-int main() {
+int main() try {
+    std::cout<<std::unitbuf;
     testEffectiveFace();
     testMeshHealth();
     using namespace wm;
@@ -131,6 +132,54 @@ int main() {
         portrait::active.clear();gameBase=0;
     }
     {
+        // Claire's equipment face, a separate portrait, two NPCs and an
+        // untouched peer. Shared model pointers must never be hide keys.
+        fixture::Game g;gameBase=g.base;
+        auto& peer=g.join(4,fixture::all(537));auto& other=g.join(5,fixture::all(537));
+        auto& shared=peer.models[7];
+        shared.path(hunter::facePath('f',4));
+        put(shared.table,0xa8,addr(shared.rows));put(shared.table,0xb0,162u);
+        for(auto h:{&peer,&other}){
+            auto& f=h->unit(7);f.resize(0x1100);
+            put(h->ctrl,0x3f0,addr(f));put(h->ctrl,0x408,4);
+            put(f,0,gameBase+0x34a7868);put(f,0x998,addr(h->actor));
+            put(f,0x2a0,addr(shared.table));
+        }
+        g.stable();g.edit(4,fixture::all(535));g.run(400);
+        std::array<PieceLook,5> looks{};
+        looks[0].placeholder=looks[1].hair=looks[2].face=looks[2].body=true;
+        auto pick=hunter::costumeCover(g.scheduler.capture[4],g.view.rows[4],[&](const char* path){
+            VariantPiece v;
+            if(path==armorPath("pl131_0000",0,'f'))v.head={true,true,true};
+            if(path==armorPath("pl131_0000",2,'f')){
+                v.look=looks[2];v.looseModel=true;v.faceMesh={1,0,150,50,0,0,0};
+            }
+            return v;
+        },GetTickCount64());
+        check(bool(pick),"equivalent remote Claire is recognized by the draw path");
+        auto table=std::make_shared<hunter::CostumeCovers>();
+        table->items.push_back(*pick);hunter::coveredPortraits.store(table);
+        Block npc(0x14000),head(0x1100),arm(0x600),model(256);
+        put(npc,0,gameBase+0x34a0d70);put(npc,0x2a0,uintptr_t{11});
+        put(npc,0x13c88,uintptr_t{12});put(npc,0x12608,uint16_t{710});
+        put(head,0,gameBase+0x3451520);put(head,0x998,addr(npc));put(head,0x2a0,addr(shared.table));
+        put(arm,0,gameBase+0x349fc20);put(arm,0x548,addr(npc));put(arm,0x2a0,addr(model));
+        auto path=armorPath("pl131_0000",2,'f');
+        std::memcpy(model.data()+12,path.c_str(),path.size()+1);
+        Block neighbor=npc,neighborFace=head;
+        put(neighbor,0x12608,uint16_t{709});put(neighborFace,0x998,addr(neighbor));
+        hidden[addr(npc)]=Identity{11,12,710,true,0,{},coverage(looks)};
+        check(hideMesh(addr(npc)) && hideMesh(addr(head)) && !hideMesh(addr(arm)) &&
+              !hideMesh(addr(neighbor)) && !hideMesh(addr(neighborFace)) &&
+              hideMesh(addr(peer.unit(7))) && !hideMesh(addr(other.unit(7))),
+              "only the selected NPC and peer lose native geometry, equipment face stays visible");
+        hidden[addr(neighbor)]=Identity{11,12,709,true,0,{},coverage(looks)};
+        hidden.erase(addr(npc));g.leave(4);
+        check(hideMesh(addr(neighborFace)) && !hideMesh(addr(head)) && !hideMesh(addr(npc)) &&
+              !hideMesh(addr(peer.unit(7))),"independent NPC undo and peer departure with shared resources");
+        hidden.clear();hunter::coveredPortraits.store({});gameBase=0;
+    }
+    {
         uint8_t header[100]={1,16,9,24,'E','V','H','L',37,0,0,0,0,0,128,127};
         header[94]=66;
         check(headPolicy(header,49798).hideFace,"EVHL hidden head protects existing mods");
@@ -187,12 +236,17 @@ int main() {
         watch.report(rec,fault,1400);
         ++watch.job.layout->stamp;
         watch.report(rec,fault,1600);
-        check(!mesh::recovery().active(1600),"different original rejected");
-        watch.report(rec,fault,1800);
+        check(!mesh::recovery().active(1600) && rec.hits==1 && rec.since==1600,
+              "different original restarts observation");
+        // The 1600 sample is already the first read of the new baseline.
+        // A second identical read would legitimately start recovery.
         auto different=fault;different.offset+=4;
-        watch.report(rec,different,2000);
-        check(!mesh::recovery().active(2000),"different position rejected");
-        watch.report(rec,fault,2200);watch.report(rec,fault,2400);
+        watch.report(rec,different,1800);
+        check(!mesh::recovery().active(1800) && rec.due==1985,"different position needs confirmation");
+        watch.report(rec,{},2000);
+        watch.report(rec,fault,2200);
+        check(!mesh::recovery().active(2200) && rec.hits==1,"clean sample breaks the sequence");
+        watch.report(rec,fault,2400);
         check(mesh::recovery().active(2400),"repeated evidence triggers native reload");
         mesh::recovery()={};
         watch.report(rec,fault,3000);watch.report(rec,fault,3200);
@@ -388,4 +442,8 @@ int main() {
     check(hideMesh(a)&&!hideMesh(q)&&!hideMesh(addr(hair)),"outfits without a face keep the native scene face");
     hidden.clear();partPhysics.clear();
     check(!hideMesh(a)&&!hideMesh(q)&&!hideMesh(addr(hair))&&route(400)==400,"scene restore clears all routes");
+    return 0;
+} catch(const std::exception& e){
+    std::cerr<<"FAIL "<<e.what()<<'\n';
+    return 1;
 }

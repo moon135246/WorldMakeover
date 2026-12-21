@@ -55,7 +55,109 @@ void costumeAssembly(Game& g){
     g.cfg.self=follow;g.run(500);expect(g.me,wolf,{7,55},'f');
     passed("ordinary face preserved on a dedicated body-only change");
 }
+void costumeAliases(Game& g){
+    unsigned total=0,aliases=0,missing=0;
+    for(const auto& id:armorIds){
+        if(id.part)continue;
+        auto row=costume(0,id.id);
+        if(!row)continue;
+        auto canonical=modelSuit(row->family)->ids;
+        auto native=canonical;native[0]=id.id;
+        g.reset(wolf);
+        auto& peer=g.join(4,native,row->sex,true,404);
+        auto& other=g.join(5,native,row->sex,true,405);
+        for(auto h:{&peer,&other}){
+            auto& f=h->unit(7);f.resize(0x1100);
+            put(h->ctrl,0x3f0,address(f));put(h->ctrl,0x408,row->face);
+            put(f,0,g.base+0x3451520);put(f,0x998,address(h->actor));
+            auto& m=peer.models[7]; // Two distinct units sharing one portrait resource.
+            put(m.table,0xa8,address(m.rows));put(m.table,0xb0,162u);
+            m.path(facePath(row->sex,row->face));put(f,0x2a0,address(m.table));
+        }
+        g.stable();g.edit(4,canonical);g.run(500);
+        auto find=[&](const char* path){
+            VariantPiece p;
+            if(path==armorPath(row->family,0,row->sex))p.head={true,true,true};
+            if(path==armorPath(row->family,2,row->sex)){
+                p.looseModel=p.look.face=true;p.faceMesh={1,0,150,50,0,0,0};
+            }
+            return p;
+        };
+        auto pick=[&](int k){return costumeCover(g.scheduler.capture[k],g.view.rows[k],find);};
+        check(g.view.rows[4].finished==31 && peer.getIds()==native && g.calls.empty(),
+              "native special ID retained when the requested model is already equipped");
+        ++total;aliases+=canonical[0]!=id.id;
+        auto c=pick(4);
+        if(!c){++missing;std::cout<<"MISS requested="<<canonical[0]<<" actual="<<id.id<<'\n';continue;}
+        check(c->matches(address(peer.unit(7))) && !c->matches(address(other.unit(7))) && !pick(5),
+              "shared face resource is not a shared hide decision");
+        auto bad=g.view.rows[4];bad.target[0]=canonical[0]==535?226:535;
+        check(!costumeCover(g.scheduler.capture[4],bad,find),"different costume family rejected");
+        g.edit(4,follow);g.run(400);
+        check(!pick(4) && peer.getIds()==native && g.calls.empty(),"undo retains the exact native alias");
+    }
+    std::cout<<"Costume heads="<<total<<" aliases="<<aliases<<" missing="<<missing<<'\n';
+    check(total>=15 && aliases>=7 && !missing,"missing portrait suppression on equivalent costume IDs");
+}
+void costumeFollow(Game& g){
+    g.reset(wolf);auto& peer=g.join(5,bath,'m');
+    g.stable();g.cfg.self=all(535);g.request(all(copyLocal));g.run(900);
+    auto& f=peer.unit(7);f.resize(0x1100);put(peer.ctrl,0x3f0,address(f));
+    put(f,0,g.base+0x3451520);put(f,0x998,address(peer.actor));
+    auto& m=peer.models[7];
+    put(m.table,0xa8,address(m.rows));put(m.table,0xb0,162u);
+    bool visible=true;
+    auto find=[&](const char* path){
+        VariantPiece p;
+        if(path==armorPath("pl131_0000",0,'f'))p.head={true,true,true};
+        if(path==armorPath("pl131_0000",2,'f')){
+            p.looseModel=true;p.look.face=visible;p.faceMesh={1,0,150,50,0,0,0};
+        }
+        return p;
+    };
+    auto& o=g.scheduler.capture[5];auto& v=g.view.rows[5];
+    auto before=costumeCover(o,v,find,g.now);
+    check(before.has_value(),"following Claire before an unrelated edit");
+    g.cfg.self[3]=512;g.request(all(copyLocal));
+    g.now+=30;g.scan();
+    check((v.waiting&1) && before->matches(address(f)),"following waits for local waist only");
+    CostumeCovers prior{{*before}};
+    auto held=prior.retain(o,v,find,g.now);
+    check(held && held->matches(address(f)),"same peer portrait still covered while waiting for local waist");
+    CostumeCovers heldTable{{*held}};
+    auto end=before->confirmed+500;
+    check(heldTable.hides(address(f),end-1) && !heldTable.hides(address(f),end) &&
+          !heldTable.retain(o,v,find,end),"continued waits never extend the cover");
+    visible=false;check(!prior.retain(o,v,find,g.now),"replacement face hidden by preset");
+    visible=true;
+    auto changed=v;changed.policy[0]=-1;
+    check(!prior.retain(o,changed,find,g.now),"undo cancels hold");
+    changed=v;++changed.generation;
+    check(!prior.retain(o,changed,find,g.now),"new encounter cancels hold");
+    changed=v;changed.pending|=4;
+    check(!prior.retain(o,changed,find,g.now),"pending carrier cancels hold");
+    changed=v;changed.target[0]=534;
+    check(!prior.retain(o,changed,find,g.now),"new head cancels hold");
+    peer.busy(true);check(!prior.retain(o,v,find,g.now),"native load cancels hold");peer.busy(false);
+    g.run(700);
+    check(peer.getIds()[3]==512 && bool(costumeCover(o,v,find)),"following after local waist edit");
+    auto stable=costumeCover(o,v,find,g.now);
+    auto personal=inheritAll;personal[3]=300;
+    g.edit(5,personal);g.now+=30;g.scan();
+    CostumeCovers previous{{*stable}};
+    check(!v.ready && peer.getIds()[3]==300 && previous.retain(o,v,find,g.now),
+          "peer's own waist edit leaves the confirmed helmet and carrier intact");
+    auto swapped=o;
+    swapped.parts[2].resource=address(g.players[g.me].models[2].table);
+    check(!previous.retain(swapped,v,find,g.now),"new carrier resource invalidates continuity");
+    put(g.roster,Game::row(5)+8,P(305));
+    check(!previous.retain(o,v,find,g.now) && !previous.hides(address(f),g.now),
+          "replacement peer cannot inherit a previous cover at the same addresses");
+    passed("copy-local waist edit, bounded continuity and immediate invalidation");
+}
 void costumeCoverage(Game& g){
+    costumeAliases(g);
+    costumeFollow(g);
     for(auto& row:costumes){
         g.reset(wolf);g.join(5,bath,'m');g.stable();
         g.cfg.self=modelSuit(row.family)->ids;g.request(all(copyLocal));g.run(900);
@@ -79,8 +181,8 @@ void costumeCoverage(Game& g){
             auto pick=[&]{return costumeCover(o,v,find);};
             auto c=pick();
             check(c && c->carrier==2 && c->matches(address(face)),"cover attached costume portrait");
-            CostumeCovers table{1000,{*c}};
-            check(table.hides(address(face),999) && !table.hides(address(face),1000) &&
+            CostumeCovers table{{*c}};
+            check(table.hides(address(face),1499) && !table.hides(address(face),1500) &&
                   !table.hides(address(h.unit(2)),999),"exact owner and unit during the lease");
             head.head.hideFace=false;check(!pick(),"hair-only EVHL keeps original face");
             head.head.hideFace=true;head.customPortrait=true;check(!pick(),"keyed independent face has priority");

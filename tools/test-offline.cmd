@@ -43,7 +43,9 @@ if "%~1"=="test_peer_refresh" set "ARGS="%DATA%\fixture""
 if "%~1"=="test_npc_pose" set "ARGS="
 if "%~1"=="test_npc_runtime" set "ARGS="
 "%WMP_OUT%\%~1.exe" %ARGS% > "%DATA%\results.log" 2>&1
-if errorlevel 1 (
+rem Native exceptions also return negative exit codes on Windows.
+if not "%ERRORLEVEL%"=="0" (
+  echo FAIL %~1 exit code %ERRORLEVEL%
   type "%DATA%\results.log"
   exit /b 1
 )
