@@ -51,6 +51,7 @@ struct Hunter {
     Slots pending=follow;
     Bytes& unit(int i){return i==1?actor:units[i];}
     void init(P base,int k,char newSex,Slots original,bool fields,bool self) {
+        put(actor,0x7624,static_cast<unsigned char>(newSex=='f'));
         sex=newSex;index=k;fail=defer=echo=0;pending=follow;
         put(actor,0,base+0x34a6d18);put(actor,0x12610,address(work));put(actor,0x126c8,address(ctrl));
         put(actor,0xc928,address(gear));put(ctrl,0x60,address(actor));put(gear,0,address(actor));
@@ -105,6 +106,7 @@ struct Game {
     Scheduler scheduler{};
     std::vector<Call> calls;
     unsigned extra{};
+    std::string deny;
     Rules cfg;
     RosterView view;
     int peak{};
@@ -114,7 +116,7 @@ struct Game {
     static size_t row(int k){return 0x40+k*0x740;}
     void reset(Slots mine=bath){
         scheduler.clear();scheduler.next=0;scheduler.cursor=0;
-        cfg={};view={};peak=0;calls.clear();extra=0;now+=1500;helm=slow=false;onFace=nullptr;
+        deny.clear();cfg={};view={};peak=0;calls.clear();extra=0;now+=1500;helm=slow=false;onFace=nullptr;
         hunterViews.store({});prioritySeat=-1;rescanHunters=true;panelShown=false;
         std::fill(roster.begin(),roster.end(),uint8_t{});
         put(globals,0x50139a0,address(manager));put(globals,0x500eca0,address(roster));
@@ -131,6 +133,12 @@ struct Game {
     static void issue(P ctrl,int part,int id) {
         auto& g=*active;
         for(auto& p:g.players)if(address(p.ctrl)==ctrl) {
+            if(part==6 || part==7){
+                put(p.ctrl,0x88+0x80*part,id);
+                auto sex=hunter::get<unsigned char>(address(p.actor),0x7624)?'f':'m';
+                p.models[part].path(part==7?facePath(sex,id):hairPath(id));
+                return;
+            }
             check(part>=0 && part<5 && armorId(part,id),"invalid setter request");
             check(hunter::get<P>(address(g.roster),row(p.index)+0x18)==address(p.actor),"stale owner");
             g.calls.push_back({p.index,part,id,g.now});
@@ -142,7 +150,8 @@ struct Game {
                 if(p.echo&bit)put(p.ctrl,0x88+0x80*part,id);
                 return;
             }
-            p.set(part,id);
+            auto sex=hunter::get<unsigned char>(address(p.actor),0x7624)?'f':'m';
+            p.set(part,id,armorPath(armorId(part,id)->model,part,sex));
             return;
         }
         throw std::runtime_error("unknown controller");
@@ -156,6 +165,9 @@ struct Game {
     void scan(){
         lastScan=now;
         Batch batch{now};batch.equip=issue;batch.extra=accessoryCall;
+        batch.hasModel=[](const std::string& path){
+            return active->deny.empty() || path.find(active->deny)==path.npos;
+        };
         batch.focus=prioritySeat.exchange(-1);batch.helmFace=helm;
         auto n=calls.size();
         view=scheduler.poll(base,cfg,batch);

@@ -22,6 +22,7 @@ struct Scheduler {
         Owner owner{};
         Part worn[5]{};
         Slots originals=follow;
+        HeadChange head{};
         void remember(const State& a){
             *this={};
             if(!a.owner.token || !a.active() || a.view.unreadable ||
@@ -32,7 +33,7 @@ struct Scheduler {
                 worn[i]=a.last[i];
                 if(l.held)originals[i]=l.original;
             }
-            owner=a.owner;
+            owner=a.owner;head=a.head;
         }
         void resume(State& a,const Observation& o,Time now){
             if(!owner.actor)return;
@@ -42,6 +43,7 @@ struct Scheduler {
             for(int i=0;i<5;i++)
                 if(a.lease[i].held || !worn[i].sameMount(o.parts[i]) ||
                    worn[i].metadata()!=o.parts[i].metadata())return;
+            a.head=head;
             for(int i=0;i<5;i++)if(originals[i]>=0){
                 auto& l=a.lease[i];
                 l.held=true;l.original=originals[i];l.owned=o.parts[i].id;l.nativeAt=now;

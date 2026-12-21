@@ -1,5 +1,6 @@
 #pragma once
 #include "HunterRoster.h"
+#include "HunterCostume.h"
 #include <cstring>
 
 // All addresses in this file are for the checked Steam 421810 executable.
@@ -239,8 +240,14 @@ inline void readOutfit(Observation& r,bool helmFace) {
     for(int i=0;i<5;i++){
         auto& p=r.parts[i];
         if(!readPart(r.owner,i,&p,helmFace))continue;
-        if(!sex)sex=p.path[3];
-        if(sex!=p.path[3]){r.busy=true;continue;}
+        // A budget split, single-piece edit or undo may leave a mix of
+        // ordinary and dedicated models. Ordinary parts must still agree.
+        if(auto row=costume(i,p.id)){
+            if(row->sex!=p.path[3]){r.busy=true;continue;}
+        }else{
+            if(!sex)sex=p.path[3];
+            if(sex!=p.path[3]){r.busy=true;continue;}
+        }
         r.mask|=1u<<i;
     }
     if(!ownerCurrent(r.owner))r.presence=Presence::Unknown;

@@ -110,7 +110,7 @@ struct Cycle {
             bool native=v.policy[i]==-1 || (goals.unsupported&bit);
             int wanted=native?(lease.held?lease.original:p.id):goals.target[i];
             auto piece=armorId(i,wanted);
-            auto target=piece && v.sex?armorPath(piece->model,i,v.sex):std::string{};
+            auto target=piece && v.sex?armorPath(piece->model,i,hunter::modelSex(i,wanted,v.sex)):std::string{};
             bool incoming=blocks(target);
             bool old=p.ready && blocks(p.path);
             // An in-progress copy can coincide with a native equip. Do not

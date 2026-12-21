@@ -95,7 +95,7 @@ std::vector<hunter::FacePeer> hunter::facePeers(const Rules& config) {
            !followsFace(a.view,config.peerFace,personalFace(i,a.generation)) ||
            !ownerCurrent(o.owner) || workBusy(o.owner))continue;
         // A face-mounted helmet already owns the face, even without an EVHL.
-        if(o.parts[0].helm.stub)continue;
+        if(o.parts[0].helm.stub || costume(0,o.parts[0].id))continue;
         bool hair=true,allow=true;
         for(int n=0;n<5;n++){
             const auto& part=o.parts[n];
@@ -109,6 +109,11 @@ std::vector<hunter::FacePeer> hunter::facePeers(const Rules& config) {
     return targets;
 }
 void flushHunterLog() {hunter::flushSummary();}
+static bool hunterModelExists(const std::string& path){
+    std::error_code ec;
+    if(fs::is_regular_file(nativeRoot/(path+".mod3"),ec))return true;
+    return reinterpret_cast<bool(*)(const char*,uintptr_t)>(base+0x2108170)(path.c_str(),base+0x51c4330);
+}
 void updateLoadedPeers() {
     if(!hunterReady || scanning.test_and_set(std::memory_order_acquire))return;
     struct Unlock {~Unlock(){scanning.clear(std::memory_order_release);}} guard;
@@ -121,6 +126,7 @@ void updateLoadedPeers() {
     auto config=rules.load();
     if(!config)return;
     hunter::Batch batch{now};
+    batch.hasModel=hunterModelExists;
     batch.equip=setArmor;batch.extra=setAccessory;batch.focus=prioritySeat.exchange(-1);
     batch.helmFace=GetModuleHandleW(L"MHWI-HelmFace.dll")!=nullptr;
     // Queue notifications on this long-lived frame thread. The read is

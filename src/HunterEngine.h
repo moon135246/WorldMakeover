@@ -62,6 +62,7 @@ struct State {
     unsigned equal{};
     Part last[5]{};
     Lease lease[5]{};
+    HeadChange head{};
     RetiredWrites retired[5]{};
     HunterView view{};
     bool active() const {
@@ -99,6 +100,7 @@ struct Batch {
     bool helmFace{};
     int focus{-1};
     unsigned spentUs{};
+    bool (*hasModel)(const std::string&){};
     bool available() const {return remaining>0 && spentUs<nativeBudgetUs;}
     bool reserve(){
         if(available())return true;
@@ -123,12 +125,69 @@ inline void refreshHead(const Owner& o,Assemble extra) {
         auto id=accessory(o,i);if(id>=0)extra(o.ctrl,i,id);
     }
 }
-inline void dispatch(Batch& b,const Owner& owner,int i,int wanted,bool restore){
+inline FacePair currentHead(const Owner& o) {
+    return {accessory(o,7),accessory(o,6)};
+}
+struct Assembly {
+    const Costume* row{};
+    FacePair before{},after{};
+    bool portrait{};
+};
+// Preflight before recording any pending write. The engine will happily
+// accept the numeric ID even if the requested sex has no body skeleton.
+inline bool prepareAssembly(const Batch& b,State& a,int i,int id,Assembly& plan){
+    auto& o=a.owner;
+    auto piece=armorId(i,id);
+    if(!piece)return false;
+    plan.row=costume(i,id);
+    char normal=get<unsigned char>(o.actor,0x7624)?'f':'m';
+    char sex=plan.row?plan.row->sex:normal;
+    if(b.hasModel && !b.hasModel(armorPath(piece->model,i,sex)))return false;
+    if(i)return true;
+    if(!plan.row && !a.head.active())return true;
+    plan.before=currentHead(o);
+    if(!plan.before.valid())return false;
+    a.head.reconcile(plan.before);
+    if(!plan.row && !a.head.active())return true;
+    plan.portrait=true;
+    plan.after=plan.row?FacePair{plan.row->face,plan.row->hair}:a.head.original;
+    return plan.after.valid() && (!b.hasModel ||
+        (b.hasModel(facePath(sex,plan.after.face)) && b.hasModel(hairPath(plan.after.hair))));
+}
+// setArmor derives every resource name from the render actor's model
+// selector, including the face model and its edit tables. Scope it to the
+// synchronous assembly only. Never change the roster, work IDs or save.
+inline void assemble(Batch& b,State& a,int i,int wanted,const Assembly& plan){
+    const auto& o=a.owner;
+    auto& selector=*reinterpret_cast<volatile unsigned char*>(o.actor+0x7624);
+    const auto prior=selector;
+    bool overrideModel=plan.row && prior!=unsigned(plan.row->sex=='f');
+    __try {
+        if(overrideModel)selector=plan.row->sex=='f';
+        b.equip(o.ctrl,i,wanted);
+        if(!i && ownerCurrent(o) && issuedHead(o,wanted)){
+            if(plan.portrait){
+                // Controller slots 7 and 6 include the game's own face edit
+                // selection and hair visibility refresh, unlike setAccessory.
+                if(plan.row){
+                    if(!a.head.active())a.head.original=plan.before;
+                    a.head.applied=plan.after;
+                }
+                b.equip(o.ctrl,7,plan.after.face);
+                if(ownerCurrent(o) && issuedHead(o,wanted)){
+                    b.equip(o.ctrl,6,plan.after.hair);
+                    if(!plan.row)a.head={};
+                }
+            }else if(b.helmFace)refreshHead(o,b.extra);
+        }
+    } __finally {
+        if(overrideModel)selector=prior;
+    }
+}
+inline void dispatch(Batch& b,State& a,int i,int wanted,bool restore,const Assembly& plan){
     using namespace std::chrono;
     auto begin=steady_clock::now();
-    b.equip(owner.ctrl,i,wanted);
-    if(!i && b.helmFace && ownerCurrent(owner) && issuedHead(owner,wanted))
-        refreshHead(owner,b.extra);
+    assemble(b,a,i,wanted,plan);
     auto cost=static_cast<unsigned>(duration_cast<microseconds>(steady_clock::now()-begin).count());
     b.spentUs+=cost;
     counters.nativeUs.fetch_add(cost,std::memory_order_relaxed);
@@ -155,7 +214,8 @@ inline void observe(State& a,const Observation& o,const Slots& policy,Time now) 
         if(l.held){v.owned|=bit;v.original[i]=l.original;}
         if(p.ready) {
             v.actual[i]=p.id;
-            if(!v.sex)v.sex=p.path[3];
+            if(!v.sex)v.sex=costume(i,p.id)?
+                (get<unsigned char>(o.owner.actor,0x7624)?'f':'m'):p.path[3];
         }
         if(!o.busy && o.mask==fullOutfit && p.ready) {
             if(!a.previousAt || !a.last[i].sameMount(p) || a.last[i].metadata()!=p.metadata()){
@@ -242,9 +302,13 @@ inline void maintain(State& a,const Observation& o,const HunterView* self,Batch&
                     bool restoring=v.policy[i]==-1 || (v.unsupported&bit);
                     int wanted=restoring?l.original:v.target[i];
                     if(wanted<0 || (bit&v.waiting) || !b.reserve())continue;
+                    Assembly plan;
+                    if(!prepareAssembly(b,a,i,wanted,plan)){
+                        v.failed|=bit;l.retryAt=b.now+1500;continue;
+                    }
                     l.issued=wanted;l.restoring=restoring;l.issuedAt=b.now;l.pending=true;
                     l.retryAt=b.now+5000;++l.attempts;++counters.retried;
-                    dispatch(b,o.owner,i,wanted,restoring);
+                    dispatch(b,a,i,wanted,restoring,plan);
                 }
             }
         }
@@ -318,6 +382,10 @@ inline void maintain(State& a,const Observation& o,const HunterView* self,Batch&
         if(!ownerCurrent(o.owner) || workBusy(o.owner) || !partCurrent(o.owner,i,p)){
             v.pending|=bit;b.fast=true;continue;
         }
+        Assembly plan;
+        if(!prepareAssembly(b,a,i,wanted,plan)){
+            v.failed|=bit;l.retryAt=b.now+1500;continue;
+        }
         if(!l.held){
             l.held=true;l.original=current;l.nativeAt=b.now;
         }
@@ -326,7 +394,7 @@ inline void maintain(State& a,const Observation& o,const HunterView* self,Batch&
         if(++l.attempts==3)++counters.failed;
         if(l.attempts>=3)v.failed|=bit;
         l.retryAt=b.now+(l.attempts==1?420:l.attempts==2?850:l.attempts==3?1800:5000);
-        dispatch(b,o.owner,i,wanted,restore);
+        dispatch(b,a,i,wanted,restore,plan);
         v.pending|=bit;
         // No success claim on the setter's immediate numeric echo. Wait for
         // a stable, live unit, correct sex/model and mesh table on later frames.
