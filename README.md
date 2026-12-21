@@ -2,7 +2,7 @@
 
 **World Makeover** 可以给本地猎人、同场猎人和 NPC 更换整套外观，也可以分别搭配头、身、腕、腰、脚。比如让月辰酒场接待员穿【冰狼】，只把腰换成【浴场】，旁边的斗技场接待员仍穿原装。
 
-**[下载 1.1.3 安装包](https://github.com/moon135246/WorldMakeover/releases/download/v1.1.3/WorldMakeover-v1.1.3.zip)** · [发布说明](https://github.com/moon135246/WorldMakeover/releases/tag/v1.1.3) · [SHA-256](https://github.com/moon135246/WorldMakeover/releases/download/v1.1.3/SHA256SUMS-v1.1.3.txt) · [完整使用说明](发布/使用说明.md) · [更新日志](CHANGELOG.md)
+**[下载 1.1.4 安装包](https://github.com/moon135246/WorldMakeover/releases/download/v1.1.4/WorldMakeover-v1.1.4.zip)** · [发布说明](https://github.com/moon135246/WorldMakeover/releases/tag/v1.1.4) · [SHA-256](https://github.com/moon135246/WorldMakeover/releases/download/v1.1.4/SHA256SUMS-v1.1.4.txt) · [完整使用说明](发布/使用说明.md) · [更新日志](CHANGELOG.md)
 
 仅改变你在本机看到的外观。装备属性、幻化库存和其他玩家的画面保持原样，队友无需安装。支持 Windows x64，开发与验证环境为 Steam《怪物猎人：世界／冰原》15.23.00（421810）、Stracker's Loader、DX12。
 
@@ -15,7 +15,7 @@
 ### 1. 安装和打开
 
 1. 安装适用于当前游戏版本的 Stracker's Loader。
-2. 退出游戏，在 [Releases](https://github.com/moon135246/WorldMakeover/releases/latest) 下载 `WorldMakeover-v1.1.3.zip`。GitHub 自动提供的 `Source code` 只用于编译。
+2. 退出游戏，在 [Releases](https://github.com/moon135246/WorldMakeover/releases/latest) 下载 `WorldMakeover-v1.1.4.zip`。GitHub 自动提供的 `Source code` 只用于编译。
 3. 解压，把里面的 `nativePC` 合并到 `MonsterHunterWorld.exe` 所在目录。确认插件位于 `nativePC/plugins/WorldMakeover.dll`，然后从 Steam 启动游戏。
 
 | 使用环境 | 默认打开方式 |
@@ -97,6 +97,10 @@
 
 ### 9. 常见问题
 
+**克莱尔的胸甲上露出一块原生皮肤怎么办？** 升级到 1.1.4，并保留外观作者提供的头部 `.evhl` 和带替代脸的部件。部分 MOD 把脸放在腕部。混搭时如果换掉这件，插件会保留原脸，避免角色缺脸。[查看特殊套装说明](发布/使用说明.md#联动外观与专用头部)。
+
+**混搭后有预设却显示不符怎么办？** 先检查该部位实际穿的款式。比如克莱尔配女装浴场腰，需要浴场腰的模型和对应预设。只留下预设时，列表里仍能看到它，游戏里的原版浴场腰无法使用这份 MOD 预设。
+
 **女猎人可以用【隆】吗？** 可以。1.1.3 会选择这套外观实际提供的模型。旧版如果已经选了【隆】并在选档时闪退，先退出游戏并更新插件，保留原有搭配即可。
 
 **使用 MHWI-HelmFace 时换装卡住怎么办？** 1.1.2 开始支持挂到脸部槽的头模。1.1.3 还会在切换时重新核对挂载，避免读取刚卸下的头模。请确认外观 MOD 的配套文件已安装完整。
@@ -105,7 +109,7 @@
 
 **临时切换预设，重启后会怎样？** 每组优先恢复启动默认，未设置默认的组沿用上次工作状态。游戏中切换时，支持 Parts V1 的差分管理器还可以让本机猎人、同场猎人和已换装 NPC 共用溶解设置。旧版保留显隐同步，无法确认同装来源时等预设保存后更新。
 
-**头发或衣服突然拉成长条怎么办？** DX12 下会自动检查五个部位。若同一处异常连续出现两次，且本地原件正常，插件会尝试只重装受影响的部件。稳定后约每分钟复查。若切换区域后仍能稳定重现，请检查模型本身、混搭和骨骼权重。详见[网格检查](发布/使用说明.md#网格检查与自动恢复)。
+**头发或衣服突然拉成长条怎么办？** DX12 下会自动检查五个部位。若本地原件正常，插件会复核持续出现的异常，只尝试重装受影响的部件，再检查结果。若切换区域后仍能稳定重现，请检查模型本身、混搭和骨骼权重。详见[网格检查](发布/使用说明.md#网格检查与自动恢复)。
 
 **为什么出现「待还原」或「加载中」？** 切换场景或角色刚出现时，原生装备信息可能还在加载。插件会在数据就绪后继续处理。远处的网格也可能暂时没有显隐结果。详见[状态提示](发布/使用说明.md#差分物理与状态)。
 
@@ -122,7 +126,7 @@
 
 ## 更新日志
 
-**1.1.3** 修复切换【隆】时的闪退和换装时读取旧头模的问题，恢复新版差分预设对 NPC 的显隐同步，并改善与 MHWSS、MHW-DLSS4 的兼容性。详见[更新日志](CHANGELOG.md)。
+**1.1.4** 修复克莱尔等特殊套装的颈胸残留，支持独立脸模的形态键筛选和重载，改进多人同装时的预载与网格检查。详见[更新日志](CHANGELOG.md)。
 
 ## 致谢
 
