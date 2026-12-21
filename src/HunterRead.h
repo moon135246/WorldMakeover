@@ -168,21 +168,38 @@ inline bool readPath(Addr model,char* out,size_t size) {
     return false;
 }
 inline constexpr char emptyHelm[]=R"(pl\helmface\empty_helm)";
-// Called under partCurrent's guarded read. A native face, a stale head
-// from the preceding outfit, or another hunter's face must never qualify.
+// HelmFace can retire either model before the slots have been cleared.
+// Copy the 421810 model header without faulting the calling thread. Never
+// follow any pointer from this copy until the live pair has been rechecked.
+struct HelmHeader {
+    alignas(Addr) unsigned char data[0xd4];
+    Addr base() const {return reinterpret_cast<Addr>(data);}
+    bool load(Addr model) {
+        SIZE_T read{};
+        return model>=0x10000 &&
+            ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(model),data,sizeof(data),&read) &&
+            read==sizeof(data);
+    }
+};
+inline bool helmLinked(const Owner& o,const Part& p) {
+    const auto& h=p.helm;
+    return get<Addr>(o.actor,0x126c8)==o.ctrl && get<Addr>(o.ctrl,0x60)==o.actor &&
+        get<Addr>(o.ctrl,0x70)==h.stub && get<Addr>(o.ctrl,0x3f0)==p.unit &&
+        get<Addr>(h.stub,0x2a0)==h.model && (get<unsigned char>(h.stub,12)&14) &&
+        get<Addr>(p.unit,0x2a0)==p.resource && get<Addr>(p.unit)==h.type && get<Addr>(p.unit,0x998)==o.actor;
+}
 inline bool helmCurrent(const Owner& o,const Part& p) {
     const auto& h=p.helm;
     char placeholder[72]{},path[72]{};
+    HelmHeader stub,real;
     return h.stub!=p.unit && h.model!=p.resource && h.rig && p.pose && p.joints && p.joints<=1024 &&
         (h.type==o.scene.base+0x3451520 || h.type==o.scene.base+0x34a7868) &&
-        get<Addr>(p.unit)==h.type && get<Addr>(p.unit,0x998)==o.actor &&
-        get<Addr>(p.resource,0xa8)==h.rig && get<unsigned>(p.resource,0xb0)==p.joints &&
-        readPath(h.model,placeholder,sizeof(placeholder)) && !std::strcmp(placeholder,emptyHelm) &&
-        readPath(p.resource,path,sizeof(path)) && !std::strcmp(path,p.path) &&
-        matchesPiece(armorId(0,p.id),0,path) &&
-        get<Addr>(o.actor,0x126c8)==o.ctrl && get<Addr>(o.ctrl,0x60)==o.actor &&
-        get<Addr>(o.ctrl,0x70)==h.stub && get<Addr>(h.stub,0x2a0)==h.model &&
-        (get<unsigned char>(h.stub,12)&14) && get<Addr>(o.ctrl,0x3f0)==p.unit;
+        helmLinked(o,p) && stub.load(h.model) && real.load(p.resource) &&
+        get<Addr>(real.base(),0xa8)==h.rig && get<unsigned>(real.base(),0xb0)==p.joints &&
+        get<Addr>(real.base(),0xc8)==p.rows && get<unsigned>(real.base(),0xd0)==p.count &&
+        readPath(stub.base(),placeholder,sizeof(placeholder)) && !std::strcmp(placeholder,emptyHelm) &&
+        readPath(real.base(),path,sizeof(path)) && !std::strcmp(path,p.path) &&
+        matchesPiece(armorId(0,p.id),0,path) && helmLinked(o,p);
 }
 inline bool partCurrent(const Owner& o,int i,const Part& p) {
     __try {
@@ -193,7 +210,7 @@ inline bool partCurrent(const Owner& o,int i,const Part& p) {
         return (get<unsigned char>(p.unit,12)&14) &&
             get<int>(o.ctrl,0x88+i*0x80)==p.id && get<Addr>(p.unit,0x2a0)==p.resource &&
             get<Addr>(p.unit,0x4a8)==p.pose && get<unsigned>(p.unit,0x4a0)==p.joints &&
-            get<Addr>(p.resource,0xc8)==p.rows && get<unsigned>(p.resource,0xd0)==p.count &&
+            (p.helm.stub || (get<Addr>(p.resource,0xc8)==p.rows && get<unsigned>(p.resource,0xd0)==p.count)) &&
             get<int>(o.work,0xcc+i*4)==p.equip && get<int>(o.work,0xe4+i*4)==p.layer;
     } __except(EXCEPTION_EXECUTE_HANDLER) {return false;}
 }
@@ -205,24 +222,30 @@ inline bool readPart(const Owner& o,int i,Part* p,bool helmFace) {
         if(!p->unit || !(get<unsigned char>(p->unit,12)&14))return false;
         p->resource=get<Addr>(p->unit,0x2a0);
         if(!p->resource)return false;
+        HelmHeader head;
+        Addr header=p->resource;
+        if(!i && helmFace) {
+            if(!head.load(p->resource))return false;
+            header=head.base();
+        }
         char stem[72]{};
-        if(!i && helmFace && readPath(p->resource,stem,sizeof(stem)) && !std::strcmp(stem,emptyHelm)){
+        if(!i && helmFace && readPath(header,stem,sizeof(stem)) && !std::strcmp(stem,emptyHelm)){
             auto& h=p->helm;
             h.stub=p->unit;h.model=p->resource;
             p->unit=get<Addr>(o.ctrl,0x3f0);
             if(!p->unit || p->unit==h.stub || !(get<unsigned char>(p->unit,12)&14))return false;
             h.type=get<Addr>(p->unit);
             p->resource=get<Addr>(p->unit,0x2a0);
-            if(!p->resource)return false;
-            h.rig=get<Addr>(p->resource,0xa8);
+            if(!head.load(p->resource))return false;
+            h.rig=get<Addr>(head.base(),0xa8);
         }
         // Some pieces have no independent runtime CTC. Keep its identity
         // when present, never use a pose buffer by itself as an owner key.
         p->pose=get<Addr>(p->unit,0x4a8);p->joints=get<unsigned>(p->unit,0x4a0);
         p->chain=p->helm.stub?0:get<Addr>(p->unit,0x748);
         if(p->joints>65535 || (p->joints && !p->pose))return false;
-        p->rows=get<Addr>(p->resource,0xc8);p->count=get<unsigned>(p->resource,0xd0);
-        if(!p->rows || !p->count || p->count>65535 || !readPath(p->resource,p->path,sizeof(p->path)))return false;
+        p->rows=get<Addr>(header,0xc8);p->count=get<unsigned>(header,0xd0);
+        if(!p->rows || !p->count || p->count>65535 || !readPath(header,p->path,sizeof(p->path)))return false;
         p->ready=matchesPiece(armorId(i,p->id),i,p->path) && partCurrent(o,i,*p);
         return p->ready;
     } __except(EXCEPTION_EXECUTE_HANDLER) {return false;}

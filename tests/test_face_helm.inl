@@ -51,6 +51,35 @@ void faceHelm(Game& g) {
     auto head=mine.parts[0];
     check(head.unit==address(me.unit(7)) && head.resource==address(me.models[7].table) &&
           std::string(head.path)==armorPath("pl128_0000",0,'f') && !head.chain,"effective face and resource");
+    // A replacement can retire HelmFace's placeholder between the scan
+    // and variant/UI checks. A caught first-chance fault still consumes
+    // a guard page and triggers third-party crash observers.
+    auto stalePair=[&](bool linked,bool real){
+        void* dead=VirtualAlloc(nullptr,4096,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE|PAGE_GUARD);
+        check(dead!=nullptr,"guarded helmet allocation");
+        auto stale=head;
+        auto& unit=me.unit(real?7:0);
+        auto& model=real?stale.resource:stale.helm.model;
+        const auto saved=model;
+        model=reinterpret_cast<P>(dead);
+        if(linked)put(unit,0x2a0,model);
+        bool rejected=!partCurrent(mine.owner,0,stale);
+        if(linked){
+            Part scanned{};
+            rejected=!readPart(mine.owner,0,&scanned,true) && rejected;
+            put(unit,0x2a0,saved);
+        }
+        MEMORY_BASIC_INFORMATION info{};
+        bool untouched=VirtualQuery(dead,&info,sizeof(info)) && (info.Protect&PAGE_GUARD);
+        VirtualFree(dead,0,MEM_RELEASE);
+        std::cout<<"HelmFace retired linked="<<linked<<" real="<<real<<" rejected="<<rejected
+                 <<" untouched="<<untouched<<'\n';
+        return rejected && untouched && partCurrent(mine.owner,0,head);
+    };
+    const bool stubGone=stalePair(false,false),realGone=stalePair(false,true);
+    const bool staleStub=stalePair(true,false),staleReal=stalePair(true,true);
+    check(stubGone && realGone && staleStub && staleReal,"retired helmet was dereferenced or accepted");
+    passed("HelmFace retired placeholder and real model, including delayed slot clear");
     auto helmet=follow;helmet[0]=300;g.cfg.self=helmet;g.run(680);
     check(me.getIds()[0]==300 && g.calls.size()==1,"only head replaced");
     g.cfg.self=follow;g.run(750);
