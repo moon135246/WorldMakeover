@@ -9,14 +9,8 @@ namespace wm::hot {
 // lease on every poll, including during cancellation and native gear changes.
 // A short metadata check on a debounced change, never in the render hook.
 // Deliberate removal is legal: it means "use the packed game model".
-inline bool available(std::string_view key){
-    if(key.size()<=22)return true; // renamed parent, not an individual part
-    auto part=key.substr(22,key.size()-23);
-    int i=0;
-    while(i<5 && part!=partKeys[i])++i;
-    if(i==5)return true;
-    auto model=std::string(key.substr(11,10));
-    auto file=nativeRoot/(armorPath(model.c_str(),i,key[3])+".mod3");
+inline bool completeModel(const std::string& path){
+    auto file=nativeRoot/(path+".mod3");
     HANDLE f=CreateFileW(file.c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,0,nullptr);
     if(f==INVALID_HANDLE_VALUE){
         auto err=GetLastError();
@@ -31,6 +25,30 @@ inline bool available(std::string_view key){
     uint64_t tail{};
     memcpy(&tail,head+96,sizeof(tail));
     return tail<=uint64_t(n.QuadPart);
+}
+inline bool available(std::string_view key){
+    if(key.starts_with("pl\\f_face\\") || key.starts_with("pl\\m_face\\")){
+        for(auto& row:hunter::costumes){
+            auto path=hunter::facePath(row.sex,row.face);
+            if(path.starts_with(key) && !completeModel(path))return false;
+        }
+        return true;
+    }
+    if(key.size()<=22)return true;
+    auto part=key.substr(22,key.size()-23);
+    int i=0;
+    while(i<5 && part!=partKeys[i])++i;
+    if(i==5)return true;
+    auto model=std::string(key.substr(11,10));
+    return completeModel(armorPath(model.c_str(),i,key[3]));
+}
+// The game's costume setter restores the original face and hair through the
+// head lease. Never detour an NPC or ordinary hunter for a face-only change.
+inline bool affected(const Paths& paths,int slot,int id,std::string_view model){
+    if(matches(paths,model))return true;
+    if(slot || paths.empty())return false;
+    auto row=hunter::costume(0,id);
+    return row && matches(paths,hunter::facePath(row->sex,row->face));
 }
 struct Cycle {
     Paths dirty,draining;
@@ -111,11 +129,11 @@ struct Cycle {
             int wanted=native?(lease.held?lease.original:p.id):goals.target[i];
             auto piece=armorId(i,wanted);
             auto target=piece && v.sex?armorPath(piece->model,i,hunter::modelSex(i,wanted,v.sex)):std::string{};
-            bool incoming=blocks(target);
-            bool old=p.ready && blocks(p.path);
+            bool incoming=affected(draining,i,wanted,target);
+            bool old=p.ready && affected(draining,i,p.id,p.path);
             // An in-progress copy can coincide with a native equip. Do not
             // snap back to a fixed model before its last writer has settled.
-            if(!old && armed && matches(dirty,target) && target!=p.path){
+            if(!old && armed && affected(dirty,i,wanted,target) && target!=p.path){
                 held|=bit;v.waiting|=bit;continue;
             }
             // A parent directory notification can also match a stock

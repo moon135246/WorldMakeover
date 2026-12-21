@@ -16,6 +16,14 @@ struct Row {
     unsigned installed{};
     bool preset{};
     unsigned keyed{},femaleKeys{},maleKeys{};
+    bool faceInstalled{},faceKeys{};
+    const wchar_t* badge() const {
+        if(faceInstalled){
+            if(!installed)return faceKeys?L"仅脸带键":L"仅脸部";
+            if(faceKeys)return preset?L"预设+脸键":L"脸部带键";
+        }
+        return preset?L"差分预设":installed==31?L"已安装":installed?L"部分安装":L"";
+    }
     bool operator==(const Row&) const=default;
     bool allows(int i) const {
         if(i<0) return !suit || (donor?donor->complete():
@@ -155,11 +163,17 @@ struct Catalog {
         std::vector<Row> result;
         auto add=[&](Row r) {
             if(r.suit){
-                r.keyed=npc?(male?r.maleKeys:r.femaleKeys):
-                    wearer=='f'?r.femaleKeys:wearer=='m'?r.maleKeys:r.femaleKeys|r.maleKeys;
+                auto special=npc?nullptr:hunter::costume(r.suit->model);
+                char sex=npc?(male?'m':'f'):special?special->sex:wearer;
+                r.keyed=sex=='f'?r.femaleKeys:sex=='m'?r.maleKeys:r.femaleKeys|r.maleKeys;
+                if(special){
+                    auto face=shapes.find(hunter::facePath(sex,special->face));
+                    r.faceInstalled=face!=shapes.end();
+                    r.faceKeys=r.faceInstalled && keyed(face->second);
+                }
             }else if(r.donor && keyed(extensionOf(shapes,r.donor->path)))r.keyed=2;
-            if(tab==Tab::Keys && !r.keyed)return;
-            if(tab==Tab::Installed && !r.installed) return;
+            if(tab==Tab::Keys && !r.keyed && !r.faceKeys)return;
+            if(tab==Tab::Installed && !r.installed && !r.faceInstalled) return;
             if(tab==Tab::Presets && !r.preset) return;
             if(!query.empty() && fold(r.title+L" "+r.model).find(query)==std::wstring::npos) return;
             result.push_back(std::move(r));
@@ -184,13 +198,15 @@ struct Catalog {
             if(!female || !man) continue;
             const auto d=male?man:female;
             const auto model=wide(s.model);
-            add({npc?d:nullptr,&s,s.name,model,npc?d->installed:(female->installed|man->installed),
+            auto special=hunter::costume(s.model);
+            auto mask=npc?d->installed:special?(special->sex=='f'?female:man)->installed:(female->installed|man->installed);
+            add({npc?d:nullptr,&s,s.name,model,mask,
                  presets.contains(model),0,keyedParts(shapes,*female),keyedParts(shapes,*man)});
         }
         // Keep complete installed rows first and preserve the armor table order
         // within each group. A preset may outlive its local mesh files.
         auto rank=[](const Row& r) {
-            return r.installed==31?0:r.installed?1:r.preset?2:3;
+            return r.installed==31?0:(r.installed || r.faceInstalled)?1:r.preset?2:3;
         };
         std::stable_sort(result.begin(),result.end(),[&](const Row& a,const Row& b){return rank(a)<rank(b);});
         return result;

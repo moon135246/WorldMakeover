@@ -45,6 +45,18 @@ inline std::string facePath(char sex,int id){
     sprintf_s(buf,"pl\\%c_face\\face%03d\\mod\\%c_face%03d",sex,id,sex,id);
     return buf;
 }
+inline const Costume* costume(std::string_view family){
+    for(auto& row:costumes)if(family==row.family)return &row;
+    return nullptr;
+}
+// All paths passed here have already been normalized by readPath or hot::scope.
+inline bool faceModel(std::string_view path){
+    if(path.size()!=sizeof(R"(pl\f_face\face000\mod\f_face000)")-1 ||
+       (path[3]!='m' && path[3]!='f'))return false;
+    auto id=path.substr(14,3);
+    return id.find_first_not_of("0123456789")==id.npos &&
+        path==facePath(path[3],(id[0]-'0')*100+(id[1]-'0')*10+id[2]-'0');
+}
 inline std::string hairPath(int id){
     char buf[64];
     sprintf_s(buf,"pl\\hair\\hair%03d\\mod\\hair%03d",id,id);

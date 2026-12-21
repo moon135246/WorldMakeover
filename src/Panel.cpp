@@ -84,7 +84,7 @@ struct Surface {
             index=selectedCostume;
         }
         if(index!=v.target.costume){
-            v.target.costume=index;
+            v.target.costume=index;v.resetFocus();
             placeCostumes();repaint();
         }
     }
@@ -104,18 +104,13 @@ struct Surface {
         if(v.state!=state) {v.state=std::move(state);repaint();}
         Subject active;unsigned count=0,bits=0;
         if(v.target.npc()){
-            for(auto& item:v.state.instances)if(!v.target.separate() || v.target.bodyKey()==item.body){
-                if(count==v.instance)active=item;
-                ++count;
-            }
-            if(count && v.instance>=count){v.instance=0;
-                for(auto& item:v.state.instances)if(!v.target.separate() || v.target.bodyKey()==item.body){active=item;break;}
-            }
+            active=v.chooseInstance(count);
             bits=active.matched;
         }else if(auto* h=live?v.target.current(*live):nullptr){
             active=h->subject;bits=h->matched;active.invalid=h->invalid;active.unlisted=h->unlisted;
         }
-        std::array<Extension,5> caps{};
+        std::array<Extension,6> caps{};
+        if(data && active.face.unit)caps[5]=extensionOf(data->catalog.shapes,active.face.path);
         if(data)for(int i=0;i<5;i++)caps[i]=extensionOf(data->catalog.shapes,active.pieces[i].path);
         const unsigned files=data?data->catalog.presetFiles(active):0;
         if(v.subject!=active || v.extensions!=caps || v.diffBits!=bits || v.instances!=count || files!=v.fileBits){
@@ -182,7 +177,7 @@ struct Surface {
         bool resizeBar=role.handler()!=v.target.handler();
         if(!change)role.costume=v.target.costume;
         else selectedCostume=-1;
-        if(change){v.instance=0;v.showLink=false;}
+        if(change){v.resetFocus();v.showLink=false;}
         v.target=std::move(role);
         if(resizeBar){
             if(embedded)resize();
@@ -264,7 +259,7 @@ struct Surface {
         switch(c.hit) {
         case Hit::LocalFace:apply(Action::LocalFace);break;
         case Hit::Link:v.showLink=!v.showLink;refreshStatus();repaint();break;
-        case Hit::NextInstance:if(v.instances){v.instance=(v.instance+1)%v.instances;refreshStatus();repaint();}break;
+        case Hit::NextInstance:if(v.instances){v.nextInstance();refreshStatus();repaint();}break;
         case Hit::HandlerMode:
             if(v.target.handler() && v.target.separate()!=bool(c.at))
                 apply(c.at?Action::Separate:Action::Unified);
@@ -691,7 +686,7 @@ struct Surface {
             if(id==CostumeId && event==CBN_SELCHANGE && v.target.separate()){
                 auto index=int(SendMessageW(costumes,CB_GETCURSEL,0,0));
                 if(index>=0 && index<handlerCount){
-                    selectedCostume=index;v.target.costume=index;
+                    selectedCostume=index;v.target.costume=index;v.resetFocus();refreshStatus();
                     v.cursor={};v.message.clear();keyboard=false;
                     InvalidateRect(costumes,nullptr,FALSE);repaint();
                 }

@@ -111,6 +111,7 @@ struct NativeRig {
 };
 struct Outfit {
     NativeRig rig;
+    uint64_t encounter{};
     Address original{}, data{};
     unsigned id{};
     bool scene{};
@@ -659,6 +660,8 @@ void refresh() {
                 if(allowed && !deferred) {
                     auto next=std::make_unique<Outfit>();
                     next->rig=identity.rig;
+                    // Current survived the owner, model and rig checks above.
+                    next->encounter=current?current->encounter:parts::nextSerial();
                     next->id=number;next->data=data;next->original=model;next->scene=scene;
                     next->sources=sources;next->modelPaths=desired;
                     unsigned reused=0;
@@ -725,7 +728,7 @@ void refresh() {
                 if(state.applied) {
                     if(panelShown.load(std::memory_order_relaxed)){
                         auto& who=state.instances.emplace_back();
-                        who.actor=u;who.npc=number;who.body=body;who.scene=scene;
+                        who.actor=u;who.npc=number;who.body=body;who.scene=scene;who.generation=current->encounter;
                         for(size_t n=0;n<current->count();n++){
                             auto i=parts::slotOf(current->sources[n]);
                             if(i>=5)continue;
@@ -734,7 +737,6 @@ void refresh() {
                             if(variants[n].state==VariantState::Mismatch)who.invalid|=1u<<i;
                             if(variants[n].state==VariantState::Unlisted)who.unlisted|=1u<<i;
                             who.pieces[i]={current->unit(n),part.physics.model,current->sources[n],part.physics.chain.resource!=0};
-                            if(!who.generation)who.generation=part.serial;
                         }
                     }
                     result=current->fit?L"已应用 · 外观骨架比例":L"已应用 · 原生骨架绑定";

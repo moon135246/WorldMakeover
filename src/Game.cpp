@@ -158,6 +158,8 @@ void updateLoadedPeers() {
             auto& who=h.subject;
             who.actor=o.owner.actor;who.record=o.owner.record;who.token=o.owner.token;
             who.generation=h.generation;who.seat=i;who.remote=!h.local;
+            who.preview=o.owner.scene.preview();
+            if(!o.parts[0].helm.stub)who.face=hunter::independentFace(o.owner);
             for(int n=0;n<5;n++){
                 const auto& p=o.parts[n];
                 if(p.ready && hunter::partCurrent(o.owner,n,p))

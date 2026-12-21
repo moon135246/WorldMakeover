@@ -92,5 +92,39 @@ void hotReload(Game& g){
     h.busy(false);g.run(1500);
     check(g.calls.size()==2 && g.clean() && !c.start,"post-load stable gear responds once");
     passed("long scene transition retains pending refresh");
+    reset();
+    auto faceScope=hot::scope(L"M_FACE/Face003/mod/M_face003.MOD3");
+    check(faceScope==R"(pl\m_face\face003\)" && hot::scope(L"m_face/face003")==faceScope &&
+          hot::scope(L"m_face/face003/mod/m_face004.mod3").empty() &&
+          hot::scope(L"m_face/face003/mod/f_face003.mod3").empty(),"strict independent face scope");
+    auto faceFile=nativeRoot/(facePath('m',3)+".mod3");
+    fs::create_directories(faceFile.parent_path());
+    std::ofstream(faceFile,std::ios::binary)<<"MOD";
+    check(!hot::available(faceScope),"incomplete portrait");
+    std::ofstream(faceFile,std::ios::binary)<<bytes;
+    check(hot::available(faceScope),"complete portrait");
+    g.cfg.self=modelSuit("pl069_0000")->ids;request();g.run(1200);
+    check(h.getIds()==g.cfg.self,"wear Ryu");
+    auto& unit=h.unit(7);auto& table=h.models[7].table;
+    unit.resize(0xa00);
+    put(h.ctrl,0x3f0,address(unit));put(h.gear,0x300,address(unit));
+    put(unit,0,g.base+0x3451520);put(unit,0x998,address(h.actor));
+    put(table,0xa8,address(unit));put(table,0xb0,162u);
+    auto owner=g.scheduler.capture[g.me].owner;
+    check(independentFace(owner).path==facePath('m',3),"actual opposite-sex face mount");
+    put(unit,0x998,P{});check(!independentFace(owner).unit,"detached face");
+    put(unit,0x998,address(h.actor));put(table,0xb0,161u);
+    check(!independentFace(owner).unit,"stale rig count");put(table,0xb0,162u);
+    h.models[7].path(armorPath("pl069_0000",0,'m'));
+    check(!independentFace(owner).unit,"HelmFace stays on armor channel zero");
+    h.models[7].path(facePath('m',3));
+    g.calls.clear();mark(faceScope);
+    check(g.calls.empty(),"face copy alone does not equip");
+    request();g.run(1800);
+    check(g.calls.size()==2 && !g.calls[0].part && !g.calls[1].part && h.getIds()==g.cfg.self &&
+          independentFace(owner).path==facePath('m',3),"only head detours for changed independent face");
+    g.cfg.self=follow;request();g.run(1200);
+    check(h.getIds()==wolf && independentFace(owner).path==facePath('f',7) && g.clean(),"restore face and ice after reselect");
+    passed("independent face ownership, HelmFace, hot reload, head-only detour, exact undo");
     c={};hot::versions.store({});hot::requested=false;nativeRoot.clear();
 }

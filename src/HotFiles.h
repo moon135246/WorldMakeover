@@ -1,5 +1,5 @@
 #pragma once
-#include "Makeover.h"
+#include "HunterCostume.h"
 #include <algorithm>
 #include <set>
 
@@ -43,6 +43,16 @@ inline std::string scope(std::wstring_view leaf){
         if(c=='/')c='\\';
         if(c>='A' && c<='Z')c+=L'a'-L'A';
         path+=c>127?'?':char(c);
+    }
+    if(path=="pl\\f_face" || path=="pl\\m_face")return path+"\\";
+    if(path.starts_with("pl\\f_face\\") || path.starts_with("pl\\m_face\\")){
+        // Directory renames can replace an entire model without a file event.
+        if(path.size()<17 || path.substr(10,4)!="face" ||
+           path.find_first_not_of("0123456789",14)<17)return {};
+        if(path.size()==17 || (path.size()==21 && path.ends_with("\\mod")))return path.substr(0,17)+"\\";
+        if(path.ends_with(".mod3") && hunter::faceModel(std::string_view(path).substr(0,path.size()-5)))
+            return path.substr(0,17)+"\\";
+        return {};
     }
     if(path!="pl\\f_equip" && path!="pl\\m_equip" &&
        !path.starts_with("pl\\f_equip\\") && !path.starts_with("pl\\m_equip\\"))return {};

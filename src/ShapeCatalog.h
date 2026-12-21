@@ -1,5 +1,5 @@
 #pragma once
-#include "Makeover.h"
+#include "HunterCostume.h"
 #include <algorithm>
 #include <fstream>
 #include <cstring>
@@ -68,16 +68,14 @@ struct ShapeCache {
     std::map<std::string,File> files;
     ShapeIndex scan(const DonorSnapshot& donors){
         ShapeIndex out;
-        if(donors)for(auto& [_,entry]:*donors)if(entry->suit && entry->installed)for(int i=0;i<5;i++){
-            const auto& d=*entry;
-            auto& path=d.pieces[i];
-            if(!(d.installed&(1u<<i)) || path.empty() || out.contains(path))continue;
+        auto visit=[&](const std::string& path,bool optional=false){
+            if(path.empty() || out.contains(path))return;
             auto file=nativeRoot/(path+".mod3");
             std::error_code ec;
             auto last=fs::last_write_time(file,ec);
-            if(ec){out[path]=Extension::Waiting;continue;}
+            if(ec){if(!optional)out[path]=Extension::Waiting;return;}
             auto len=fs::file_size(file,ec);
-            if(ec){out[path]=Extension::Waiting;continue;}
+            if(ec){out[path]=Extension::Waiting;return;}
             auto& saved=files[path];
             if(saved.time!=last || saved.bytes!=len || saved.value==Extension::Waiting || !len){
                 std::ifstream in(file,std::ios::binary);
@@ -86,7 +84,12 @@ struct ShapeCache {
                 saved={last,len,state};
             }
             out[path]=saved.value;
-        }
+        };
+        if(donors)for(auto& [_,entry]:*donors)if(entry->suit && entry->installed)for(int i=0;i<5;i++)
+            if(entry->installed&(1u<<i))visit(entry->pieces[i]);
+        for(auto& row:hunter::costumes)visit(hunter::facePath(row.sex,row.face),true);
+        // A generic face can have keys but is never evidence of an installed suit.
+        for(char sex:{'f','m'})visit(hunter::facePath(sex,0),true);
         std::erase_if(files,[&](const auto& f){return !out.contains(f.first);});
         return out;
     }

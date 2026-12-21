@@ -70,5 +70,23 @@ void hotCatalog(Surface& page){
     awaitRows([&]{return bath() && page.v.rows.front().installed==31;},"full outfit reappears");
     require(page.v.target==saved && page.query==L"浴场" && page.v.tab==Tab::Installed &&
             rules.load()==before && service.incoming.empty(),"refresh preserves filter and rules");
+    SetWindowTextW(page.filter,L"pl131_0000");
+    tab(Tab::Keys);require(empty(),"before face install");
+    auto portrait=nativeRoot/(hunter::facePath('f',4)+".mod3");
+    fs::create_directories(portrait.parent_path());
+    std::ofstream(portrait,std::ios::binary)<<bytes;
+    auto onlyFace=[&]{return page.v.rows.size()==1 && page.v.rows[0].faceKeys && !page.v.rows[0].installed;};
+    awaitRows(onlyFace,"install standalone face");
+    auto fixed=fs::last_write_time(portrait);
+    bytes[208]='X';std::ofstream(portrait,std::ios::binary)<<bytes;
+    fs::last_write_time(portrait,fixed);awaitRows(empty,"face keys removed with identical timestamp");
+    tab(Tab::Installed);
+    require(page.v.rows.size()==1 && !page.v.rows[0].faceKeys && page.v.rows[0].faceInstalled,"ordinary face-only mod");
+    bytes[208]='M';std::ofstream(portrait,std::ios::binary)<<bytes;
+    fs::last_write_time(portrait,fixed);awaitRows(onlyFace,"restore standalone face");
+    fs::rename(portrait.parent_path().parent_path(),nativeRoot.parent_path()/"retired-face");
+    awaitRows(empty,"face directory removed");
+    require(rules.load()==before && service.incoming.empty(),"passive scan does not equip");
+    pass("standalone face add, overwrite, folder removal and key filter on live hidden Hub page");
     tab(Tab::All);pass("live Hub catalog: install, uninstall, same stamp, late preset, gender, query, old row lifetime");
 }

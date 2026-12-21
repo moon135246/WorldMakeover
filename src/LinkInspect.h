@@ -10,13 +10,14 @@ struct Reading {
     LinkState state=LinkState::Waiting;
     std::wstring preset;
     unsigned controlled{},manual{},other{},blending{},faceMissing{};
-    std::array<unsigned,5> keys{};
+    std::array<unsigned,6> keys{};
+    bool faceSupported{};
     bool operator==(const Reading&) const=default;
 };
 inline bool sameActor(const Subject& who,const WSK_Actor& a){
     if(!who.actor || who.actor!=a.actor || !a.target.id || !a.target.revision)return false;
     if(who.npc)return a.npc==who.npc && a.kind==unsigned(who.scene?WSK_CINEMATIC:WSK_NPC);
-    if(!who.remote)return a.kind==WSK_LOCAL;
+    if(!who.remote)return a.kind==unsigned(who.preview?WSK_PREVIEW:WSK_LOCAL);
     return a.kind==WSK_PEER && a.slot<16 && who.seat==int(a.slot) && who.record &&
            a.record==who.record && a.token==who.token;
 }
@@ -48,8 +49,12 @@ template<class T,class F>bool inspectList(std::vector<T>& v,int limit,F fn){
 }
 // ABI 1.0 extensions. Never infer face input from a non-null face address.
 inline constexpr unsigned equipmentFeature=WSK_NPC_EQUIPMENT,noFaceFlag=WSK_NO_FACE_INPUT,equipmentFlag=WSK_EQUIPMENT;
+// WSK_INDEPENDENT_FACE from ShapeKeySystem-World 05572ab, ABI 1.0.
+// Keep the original SDK layout. Older runtimes do not publish slot 5.
+inline constexpr unsigned independentFaceFeature=1u<<8;
 inline void inspect(const WSK_API& a,Reading& out){
     if(!readable(a)){out.state=LinkState::Old;return;}
+    out.faceSupported=(a.features&independentFaceFeature)!=0;
     const auto revision=a.revision();
     std::vector<WSK_Actor> actors;
     if(!revision || !inspectList(actors,256,a.actors))return;
@@ -78,8 +83,11 @@ inline void inspect(const WSK_API& a,Reading& out){
     bool matched=false;
     for(size_t n=0;n<keys.size();++n){
         auto& k=keys[n];
-        if(k.id!=n+1 || k.part>=5 || !k.attachment || !k.model || k.flags&WSK_SEPARATOR)continue;
-        auto& p=out.subject.pieces[k.part];
+        if(k.id!=n+1 || k.part>=out.keys.size() || !k.attachment || !k.model || k.flags&WSK_SEPARATOR)continue;
+        const bool face=k.part==5;
+        if(face && (!out.faceSupported || out.subject.npc || (k.flags&WSK_NO_FACE_INPUT) ||
+           (actor->face && actor->face!=k.attachment) || !hunter::faceModel(out.subject.face.path)))continue;
+        auto& p=face?out.subject.face:out.subject.pieces[k.part];
         if(k.attachment!=p.unit || k.model!=p.model || !samePath(p.path,k.path))continue;
         matched=true;
         if((a.features&equipmentFeature) && (k.flags&noFaceFlag)){

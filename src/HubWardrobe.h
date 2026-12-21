@@ -120,7 +120,7 @@ struct HubLayout {
             if(linkBox().has(x,y))return {v.target.group()?Hit::LocalFace:Hit::Link};
             if(v.showLink){
                 if(v.target.key!="self" && localFaceBox(linkBody()).has(x,y))return {Hit::LocalFace};
-                if(v.instances>1 && nextInstanceBox(linkBody()).has(x,y))return {Hit::NextInstance};
+                if(v.canCycle() && nextInstanceBox(linkBody()).has(x,y))return {Hit::NextInstance};
                 return {};
             }
             if(v.peers()){
@@ -232,10 +232,8 @@ inline void hubList(Brushwork& p,const HubLayout& l,const View& v,const Wearing&
         float point=l.roomy?15.5f:14.2f;
         p.name({b.x+1,b.y+1,l.nameWidth()-4,b.h*.53f},r.title,point,p.colors.title);
         p.text({b.x+7,b.y+b.h*.50f,86,b.h*.45f},r.model,12.1f,p.colors.secondary);
-        if(r.preset || r.installed){
-            auto desc=r.preset?L"差分预设":r.installed==31?L"已安装":L"部分安装";
-            p.text({b.x+92,b.y+b.h*.50f,l.nameWidth()-94,b.h*.45f},desc,12.f,r.preset?p.colors.accent:p.colors.secondary);
-        }
+        p.text({b.x+92,b.y+b.h*.50f,l.nameWidth()-94,b.h*.45f},r.badge(),12.f,
+            r.faceKeys || r.preset?p.colors.accent:p.colors.secondary);
         for(int i=0;i<5;i++){
             auto a=HubLayout::square(l.cell(j,i));
             p.icon(a,i,over && v.cursor.slot==i,worn.on(r,i),!r.allows(i));

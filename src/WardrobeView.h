@@ -71,7 +71,35 @@ struct View {
     unsigned instance{},instances{},diffBits{},fileBits{};
     Subject subject;
     std::shared_ptr<const Reading> reading;
-    std::array<Extension,5> extensions{};
+    std::array<Extension,6> extensions{};
+    // Pin the selected appearance, not its ordinal in the latest roster.
+    struct Focus {uintptr_t actor{};uint64_t generation{};unsigned npc{};bool scene{};} focus;
+    bool departed() const {return showLink && focus.actor && !subject.actor;}
+    bool canCycle() const {return instances>1 || (departed() && instances);}
+    void resetFocus(){focus={};instance=0;}
+    void nextInstance(){
+        if(!instances)return;
+        instance=departed()?0:(instance+1)%instances;
+        focus={};
+    }
+    Subject chooseInstance(unsigned& count){
+        count=0;
+        if(!showLink)resetFocus();
+        const Subject *initial=nullptr,*chosen=nullptr;
+        for(auto& item:state.instances){
+            if(target.separate() && target.bodyKey()!=item.body)continue;
+            if(!initial)initial=&item;
+            if(focus.actor?(item.actor==focus.actor && item.generation==focus.generation &&
+               item.npc==focus.npc && item.scene==focus.scene):count==instance){
+                chosen=&item;instance=count;
+            }
+            ++count;
+        }
+        if(!chosen && !focus.actor){chosen=initial;instance=0;}
+        if(!chosen)return {};
+        if(showLink)focus={chosen->actor,chosen->generation,chosen->npc,chosen->scene};
+        return *chosen;
+    }
     std::vector<Row> rows;
     int first{},pageSize{visibleRows};
     Cursor cursor;
@@ -94,7 +122,7 @@ struct View {
             if(linkButton(18,10,312,40).has(x,y))return {target.group()?Hit::LocalFace:Hit::Link};
             if(showLink){
                 if(target.key!="self" && localFaceBox(popupLink).has(x,y))return {Hit::LocalFace};
-                if(instances>1 && nextInstanceBox(popupLink).has(x,y))return {Hit::NextInstance};
+                if(canCycle() && nextInstanceBox(popupLink).has(x,y))return {Hit::NextInstance};
                 return {};
             }
             if(peers()){
@@ -254,9 +282,10 @@ inline std::wstring hoverHint(const View& v,const Wearing& worn) {
         if(!row.allows(i)) return i<0?L"此系列不齐全，请选可用部位":L"此系列没有"+std::wstring(partNames[i]);
         if(i>=0 && v.target.npc() && (!worn.base || !worn.base->suit)) return L"先点系列名换上整套，再选单件";
         if(!row.suit) return row.keyed?L"独立模型带形态键":L"换上独立模型";
-        if(i<0 && row.keyed){
+        if(i<0 && (row.keyed || row.faceKeys)){
             std::wstring text=L"形态键";
             for(int k=0;k<5;k++)if(row.keyed&(1u<<k))text+=L"  "+std::wstring(partNames[k]);
+            if(row.faceKeys)text+=L"  独立脸";
             return text+L"  ·  点系列换整套";
         }
         if(i>=0 && !worn.on(row,i)){
@@ -339,8 +368,7 @@ inline void paintLeft(Brushwork& p,const View& v,const Wearing& worn) {
         }
         p.name({22,b.y+1,205,29},r.title,17.5f,p.colors.title);
         p.text({30,b.y+27,114,22},r.model,14,p.colors.secondary);
-        if(r.preset) p.text({139,b.y+27,80,22},L"差分预设",13.5f,p.colors.accent);
-        else if(r.installed) p.text({139,b.y+27,80,22},r.installed==31?L"已安装":L"部分安装",13.5f,p.colors.secondary);
+        p.text({139,b.y+27,80,22},r.badge(),13.5f,r.faceKeys || r.preset?p.colors.accent:p.colors.secondary);
         for(int i=0;i<5;i++) {
             auto cell=iconBox(at,i);
             p.icon(cell,i,focus && v.cursor.slot==i,worn.on(r,i),!r.allows(i));

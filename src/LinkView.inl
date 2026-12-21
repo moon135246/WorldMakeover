@@ -43,6 +43,7 @@ inline std::wstring diffSummary(const View& v,unsigned matched){
     return v.fileBits?L"有差分预设 · 尚未核验匹配":L"未检测到对应差分预设";
 }
 inline std::wstring linkStatus(const View& v){
+    if(v.departed())return v.instances?L"原角色已离场，请切换角色":L"原角色已离场或正在重新装配";
     if(v.target.separate() && !v.subject.actor)return L"该衣装当前未装配";
     if(!v.subject.actor)return v.target.npc()?L"等待 NPC 穿上替换外观":L"等待猎人装配就绪";
     if(!v.reading)return L"正在核对形态键";
@@ -73,16 +74,19 @@ inline void linkPage(Brushwork& p,const View& v,Box b){
         auto toggle=localFaceBox(b);
         faceButton(p,toggle,v);b.h-=toggle.h+3;
     }
-    float h=std::min(53.f,b.h*.112f);
+    bool face=!v.target.npc() && v.subject.face.unit &&
+        (!v.subject.face.path.ends_with("000") || v.extensions[5]!=Extension::None || (v.reading && v.reading->keys[5]));
+    float h=std::min(53.f,b.h*(face?.098f:.112f));
     float y=b.y;
     auto& who=v.subject;
     std::wstring title=who.npc?(who.scene?L"过场 NPC ":L"普通 NPC ")+std::to_wstring(who.npc):
-        v.target.npc()?L"NPC 未装配":v.target.personal()?seatName(v.target.seat)+L"猎人":L"本地猎人";
-    if(v.instances>1){
-        title+=L"  "+std::to_wstring(v.instance+1)+L"/"+std::to_wstring(v.instances);
-        linkControl(p,nextInstanceBox(b),L"下一位  ›",v.cursor.hit==Hit::NextInstance);
+        v.target.npc()?L"NPC 未装配":v.target.personal()?seatName(v.target.seat)+L"猎人":who.preview?L"选档预览":L"本地猎人";
+    if(v.departed())title=L"等待原角色";
+    if(v.canCycle()){
+        if(!v.departed())title+=L"  "+std::to_wstring(v.instance+1)+L"/"+std::to_wstring(v.instances);
+        linkControl(p,nextInstanceBox(b),v.departed()?L"切换角色":L"下一位  ›",v.cursor.hit==Hit::NextInstance);
     }
-    p.text({b.x+3,y,b.w-(v.instances>1?88:6),h},title,13.6f,p.colors.title,Left,true);
+    p.text({b.x+3,y,b.w-(v.canCycle()?88:6),h},title,13.6f,p.colors.title,Left,true);
     float size=b.w<245?11.6f:12.5f;
     y+=h;
     float bar=std::min(29.f,h*.82f);
@@ -94,14 +98,15 @@ inline void linkPage(Brushwork& p,const View& v,Box b){
     constexpr const wchar_t* headings[]={L"部位",L"实装",L"差分",L"形态键",L"CTC"};
     for(int i=0;i<5;i++)p.text(col(i,bar),headings[i],size,p.colors.accent,Center,true);
     y+=bar;
-    for(int i=0;i<5;i++){
-        const auto& m=who.pieces[i];
+    for(int i=0;i<(face?6:5);i++){
+        const auto& m=i==5?who.face:who.pieces[i];
         const auto* r=v.reading.get();
         const unsigned bit=1u<<i;
         std::wstring name=L"—",key=L"—";
         auto ink=p.colors.secondary;
         if(m.unit){
-            if(m.path.size()>=21 && m.path[11]=='p')name=wide(m.path.substr(13,8));
+            if(i==5 && hunter::faceModel(m.path))name=(m.path[3]=='f'?L"女 ":L"男 ")+wide(m.path.substr(14,3));
+            else if(m.path.size()>=21 && m.path[11]=='p')name=wide(m.path.substr(13,8));
             if(r && r->keys[i]){
                 ink=p.colors.positive;
                 key=(r->manual&bit)?L"手动":(r->controlled&bit)?L"差分控制":
@@ -116,9 +121,9 @@ inline void linkPage(Brushwork& p,const View& v,Box b){
             }
         }
         if(i%2==0)p.fill({b.x,y,b.w,h},p.tone(0xff172123,0xfff7f9ff));
-        p.text(col(0,h),partNames[i],size,p.colors.text,Center);
+        p.text(col(0,h),i==5?L"脸部":partNames[i],size,p.colors.text,Center);
         p.text(col(1,h),name,size-1,p.colors.secondary,Center);
-        p.text(col(2,h),m.unit?diffLabel(v,bit):L"—",size,(who.invalid&bit)?p.colors.warning:p.colors.secondary,Center);
+        p.text(col(2,h),i!=5 && m.unit?diffLabel(v,bit):L"—",size,(who.invalid&bit)?p.colors.warning:p.colors.secondary,Center);
         p.text(col(3,h),key,size,ink,Center);
         p.text(col(4,h),m.chain?L"有":L"—",size,m.chain?p.colors.positive:p.colors.secondary,Center);
         y+=h;
@@ -135,6 +140,10 @@ inline void linkPage(Brushwork& p,const View& v,Box b){
     }
     if((v.fileBits&~v.diffBits&~who.invalid&~who.unlisted) && (!r || r->preset.empty()))
         subtitle=L"有预设 · 尚未核验模型匹配";
+    if(face && r && r->keys[5]){
+        subtitle=L"脸部 "+std::to_wstring(r->keys[5])+L" 键"+(r->preset.empty()?L"":L"  ·  "+r->preset);
+    }else if(face && keyed(v.extensions[5]) && r && r->state!=LinkState::Absent &&
+             r->state!=LinkState::Old && !r->faceSupported)subtitle=L"当前接口未提供脸部通道";
     p.text({b.x,y+gap,b.w,gap},subtitle,size,p.colors.secondary,Center);
     p.text({b.x,y+2*gap,b.w,gap},L"CTC 表示检测到物理资源",size,p.colors.secondary,Center);
 }

@@ -111,6 +111,8 @@ struct Subject {
     bool scene{},remote{};
     std::string body;
     std::array<LivePiece,5> pieces{};
+    LivePiece face{}; // Read-only channel, not an equipment slot.
+    bool preview{};
     bool operator==(const Subject&) const=default;
 };
 struct NpcStatus {

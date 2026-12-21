@@ -181,6 +181,31 @@ struct HelmHeader {
             read==sizeof(data);
     }
 };
+// The preview and remote hunters also have a controller face slot. Copy its
+// identity only. Neither the UI nor the SDK worker follows a game pointer.
+inline bool faceHeader(const Owner& o,Addr& unit,Addr& model,char (&path)[72]){
+    __try {
+        if(!o.ctrl || !ownerCurrent(o))return false;
+        unit=get<Addr>(o.ctrl,0x3f0);
+        if(!unit)return false;
+        auto type=get<Addr>(unit);
+        if((type!=o.scene.base+0x3451520 && type!=o.scene.base+0x34a7868) ||
+           get<Addr>(unit,0x998)!=o.actor || !(get<unsigned char>(unit,12)&14) ||
+           !get<Addr>(unit,0x4a8))return false;
+        model=get<Addr>(unit,0x2a0);
+        auto count=get<unsigned>(unit,0x4a0);
+        HelmHeader header;
+        return count && count<=1024 && header.load(model) && get<Addr>(header.base(),0xa8) &&
+            count==get<unsigned>(header.base(),0xb0) && readPath(header.base(),path,sizeof(path)) &&
+            ownerCurrent(o) && get<Addr>(o.ctrl,0x3f0)==unit && get<Addr>(unit,0x2a0)==model &&
+            get<Addr>(unit)==type && get<Addr>(unit,0x998)==o.actor;
+    } __except(EXCEPTION_EXECUTE_HANDLER){return false;}
+}
+inline LivePiece independentFace(const Owner& o){
+    Addr unit{},model{};char path[72]{};
+    if(faceHeader(o,unit,model,path) && faceModel(path))return {unit,model,path,false};
+    return {};
+}
 inline bool helmLinked(const Owner& o,const Part& p) {
     const auto& h=p.helm;
     return get<Addr>(o.actor,0x126c8)==o.ctrl && get<Addr>(o.ctrl,0x60)==o.actor &&
