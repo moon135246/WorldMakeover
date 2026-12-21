@@ -19,8 +19,8 @@ namespace wm {
 namespace {
 using Address = uintptr_t;
 Address gameBase;
-SafetyHookInline frameHook, drawHook, poseHook;
-SafetyHookMid physicsHook;
+SafetyHookInline drawHook, poseHook;
+SafetyHookMid frameHook, physicsHook;
 template<class T> T& at(Address object, size_t offset) {
     return *reinterpret_cast<T*>(object + offset);
 }
@@ -756,7 +756,25 @@ void refresh() {
     std::erase_if(retries,[&](const auto& entry){return !present.contains(entry.first);});
     {std::lock_guard lock(statusLock);liveStatus.swap(feedback);}
 }
-void move(Address main) {
+// Steam 421810. Leave the whole sMhMain::move entry (including the two
+// early calls) and its vtable slot to other loaders and MHW-DLSS4. Its
+// frame-start lookup needs the first 45 bytes even when we load first.
+// The next load is on the common path before the first branch. The mid
+// hook saves registers and the flags of the preceding comparison.
+constexpr size_t frameUpdate = 0x1af2b60;
+constexpr size_t framePoint = 0x2d;
+bool supportsFramePoint(const uint8_t* update) {
+    constexpr uint8_t before[]{
+        0x48,0x8b,0x8b,0x88,0xf8,0x0a,0,0x48,0x8b,0x01,0xff,0x50,0x48,
+        0x83,0xbb,0xcc,0,0,0,0x01
+    };
+    constexpr uint8_t atPoint[]{
+        0x48,0x8b,0x8b,0x80,0xf8,0x0a,0,0x48,0x8b,0x01,0x48,0x8b,0x50,0x30,0x0f,0x86
+    };
+    return !memcmp(update+framePoint-sizeof(before),before,sizeof(before)) &&
+           !memcmp(update+framePoint,atPoint,sizeof(atPoint));
+}
+void onFrame(SafetyHookContext&) {
     static ULONGLONG next{};
     auto now=GetTickCount64();
     updateLoadedPeers();
@@ -766,7 +784,6 @@ void move(Address main) {
         next=now+(parts::connected.load()?90:150);
         refresh();
     }
-    frameHook.original<void(*)(Address)>()(main);
 }
 }
 NpcStatus npcStatus(const std::string& key) {
@@ -783,10 +800,11 @@ bool installNpcRuntime(uintptr_t base) {
     };
     if(!bytes(0x222e630,{0x4c,0x89,0x4c,0x24,0x20,0x4c,0x89,0x44,0x24,0x18}) ||
        !bytes(0x22378d0,{0x48,0x81,0xec,0xf8,0,0,0}) ||
-       !bytes(0x1af2b60,{0x40,0x53,0x48,0x81,0xec,0x80,0,0,0}) ||
+       !supportsFramePoint(reinterpret_cast<const uint8_t*>(base+frameUpdate)) ||
        !bytes(0x1f90211,{0x41,0xb9,0,0,2,0})) return false;
     auto drawResult=SafetyHookInline::create(reinterpret_cast<void*>(base+0x222e630),reinterpret_cast<void*>(draw),SafetyHookInline::StartDisabled);
-    auto frameResult=SafetyHookInline::create(reinterpret_cast<void*>(base+0x1af2b60),reinterpret_cast<void*>(move),SafetyHookInline::StartDisabled);
+    auto frameResult=SafetyHookMid::create(reinterpret_cast<void*>(base+frameUpdate+framePoint),
+                                           onFrame,SafetyHookMid::StartDisabled);
     auto poseResult=SafetyHookInline::create(reinterpret_cast<void*>(base+0x22378d0),reinterpret_cast<void*>(finishPose),SafetyHookInline::StartDisabled);
     if(!drawResult || !frameResult || !poseResult) return false;
     drawHook=std::move(*drawResult);frameHook=std::move(*frameResult);
@@ -794,6 +812,7 @@ bool installNpcRuntime(uintptr_t base) {
     if(!drawHook.enable()) return false;
     if(!poseHook.enable()) { (void)drawHook.disable(); return false; }
     if(!frameHook.enable()) { (void)poseHook.disable(); (void)drawHook.disable(); return false; }
+    log("Frame update enabled after main entry");
     // Optional and version-checked. An incompatible physics patch must not
     // disable normal equipment, face suppression or built-in CTC updates.
     if(bytes(0x1ff713a,{0x8b,0x8b,0xa0,0,0,0,0x8d,0x81,0x6a,0xff,0xff,0xff,

@@ -18,6 +18,27 @@ int main() {
     testEffectiveFace();
     using namespace wm;
     {
+        // 421810 frame boundary, including the final comparison of the
+        // frame-start signature used by MHW-DLSS4 0.9.9.
+        uint8_t update[]{
+             0x40,0x53,0x48,0x81,0xec,0x80,0,0,0,0x48,0x8b,0xd9,0xe8,0,0,0,0,
+             0x48,0x8b,0xcb,0xe8,0,0,0,0,
+             0x48,0x8b,0x8b,0x88,0xf8,0x0a,0,0x48,0x8b,0x01,0xff,0x50,0x48,
+             0x83,0xbb,0xcc,0,0,0,1,
+             0x48,0x8b,0x8b,0x80,0xf8,0x0a,0,0x48,0x8b,0x01,0x48,0x8b,0x50,0x30,0x0f,0x86
+        };
+        static_assert(framePoint==45 && frameUpdate+framePoint==0x1af2b8d);
+        check(supportsFramePoint(update),"frame callback follows the complete Reflex match");
+        update[0]=0xe9;
+        check(supportsFramePoint(update),"an independent entry hook does not own the frame point");
+        for(size_t i=25;i<sizeof(update);++i) {
+            update[i]^=1;
+            if(supportsFramePoint(update))throw std::runtime_error("unrecognized update accepted");
+            update[i]^=1;
+        }
+        check(supportsFramePoint(update),"frame guard rejects changed comparison, occupied site or branch");
+    }
+    {
         hot::Cycle c;c.start=1000;c.lastUse=1000;
         const std::string prefix=R"(pl\f_equip\pl105_0000\)";
         c.draining={prefix+"body\\"};
