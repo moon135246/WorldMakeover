@@ -2,7 +2,7 @@
 
 **World Makeover** 可以给本地猎人、同场猎人和 NPC 更换整套外观，也可以分别搭配头、身、腕、腰、脚。比如让月辰酒场接待员穿【冰狼】，只把腰换成【浴场】，旁边的斗技场接待员仍穿原装。
 
-**[下载 1.1.4 安装包](https://github.com/moon135246/WorldMakeover/releases/download/v1.1.4/WorldMakeover-v1.1.4.zip)** · [发布说明](https://github.com/moon135246/WorldMakeover/releases/tag/v1.1.4) · [SHA-256](https://github.com/moon135246/WorldMakeover/releases/download/v1.1.4/SHA256SUMS-v1.1.4.txt) · [完整使用说明](发布/使用说明.md) · [更新日志](CHANGELOG.md)
+**[下载 1.1.5 安装包](https://github.com/moon135246/WorldMakeover/releases/download/v1.1.5/WorldMakeover-v1.1.5.zip)** · [发布说明](https://github.com/moon135246/WorldMakeover/releases/tag/v1.1.5) · [SHA-256](https://github.com/moon135246/WorldMakeover/releases/download/v1.1.5/SHA256SUMS-v1.1.5.txt) · [完整使用说明](发布/使用说明.md) · [更新日志](CHANGELOG.md)
 
 仅改变你在本机看到的外观。装备属性、幻化库存和其他玩家的画面保持原样，队友无需安装。支持 Windows x64，开发与验证环境为 Steam《怪物猎人：世界／冰原》15.23.00（421810）、Stracker's Loader、DX12。
 
@@ -15,7 +15,7 @@
 ### 1. 安装和打开
 
 1. 安装适用于当前游戏版本的 Stracker's Loader。
-2. 退出游戏，在 [Releases](https://github.com/moon135246/WorldMakeover/releases/latest) 下载 `WorldMakeover-v1.1.4.zip`。GitHub 自动提供的 `Source code` 只用于编译。
+2. 退出游戏，在 [Releases](https://github.com/moon135246/WorldMakeover/releases/latest) 下载 `WorldMakeover-v1.1.5.zip`。GitHub 自动提供的 `Source code` 只用于编译。
 3. 解压，把里面的 `nativePC` 合并到 `MonsterHunterWorld.exe` 所在目录。确认插件位于 `nativePC/plugins/WorldMakeover.dll`，然后从 Steam 启动游戏。
 
 | 使用环境 | 默认打开方式 |
@@ -97,7 +97,7 @@
 
 ### 9. 常见问题
 
-**克莱尔的胸甲上露出一块原生皮肤怎么办？** 升级到 1.1.4，并保留外观作者提供的头部 `.evhl` 和带替代脸的部件。部分 MOD 把脸放在腕部。混搭时如果换掉这件，插件会保留原脸，避免角色缺脸。[查看特殊套装说明](发布/使用说明.md#联动外观与专用头部)。
+**克莱尔的胸甲上露出一块原生皮肤怎么办？** 请使用 1.1.4 或更新版本，并保留外观作者提供的头部 `.evhl` 和带替代脸的部件。部分 MOD 把脸放在腕部。混搭时如果换掉这件，插件会保留原脸，避免角色缺脸。[查看特殊套装说明](发布/使用说明.md#联动外观与专用头部)。
 
 **混搭后有预设却显示不符怎么办？** 先检查该部位实际穿的款式。比如克莱尔配女装浴场腰，需要浴场腰的模型和对应预设。只留下预设时，列表里仍能看到它，游戏里的原版浴场腰无法使用这份 MOD 预设。
 
@@ -108,6 +108,8 @@
 **需要差分管理器吗？** 普通换装可独立使用。已有 [世界版差分管理器](https://github.com/moon135246/ArmorVariantManager-World) 的预设时，NPC 会按实际穿着的部件读取，混搭也可用。无需在差分管理器里另建 NPC 编辑目标。
 
 **临时切换预设，重启后会怎样？** 每组优先恢复启动默认，未设置默认的组沿用上次工作状态。游戏中切换时，支持 Parts V1 的差分管理器还可以让本机猎人、同场猎人和已换装 NPC 共用溶解设置。旧版保留显隐同步，无法确认同装来源时等预设保存后更新。
+
+**连续切换外观后，画面被大片三角形挡住怎么办？** 请更新到 1.1.5。插件会分批准备大型外观的贴图，部分部件会稍后显示。若当前场景仍有遮挡，可以切换区域重新载入。
 
 **头发或衣服突然拉成长条怎么办？** DX12 下会自动检查五个部位。若本地原件正常，插件会复核持续出现的异常，只尝试重装受影响的部件，再检查结果。若切换区域后仍能稳定重现，请检查模型本身、混搭和骨骼权重。详见[网格检查](发布/使用说明.md#网格检查与自动恢复)。
 
@@ -126,7 +128,7 @@
 
 ## 更新日志
 
-**1.1.4** 修复克莱尔等特殊套装的颈胸残留，支持独立脸模的形态键筛选和重载，改进多人同装时的预载与网格检查。详见[更新日志](CHANGELOG.md)。
+**1.1.5** 修复连续切换大型外观时偶发的网格拉伸和大块三角形遮挡。详见[更新日志](CHANGELOG.md)。
 
 ## 致谢
 
