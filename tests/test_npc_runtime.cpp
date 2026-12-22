@@ -275,6 +275,14 @@ int main() try {
         stage.begin(100);
         check(!stage.defer(paths,variants,0,ready),"packed resources do not wait");
         for(auto& v:variants)v.looseModel=true;
+        ModelStage<Ref> cold;
+        cold.begin(100);
+        check(cold.defer(paths,variants,0,ready,[](size_t i){return i==1;}) &&
+              !cold.batch.contains("body") && cold.batch.contains("helm") && cold.batch.contains("arm"),
+              "unready texture set defers only its own model without spending a mount");
+        cold.finish();cold.begin(100);
+        check(cold.defer(paths,variants,90,ready,[](size_t){return false;}) &&
+              cold.batch.contains("body"),"model admitted after native texture warmup");
         for(int t=0;t<3;++t){
             stage.begin(100);
             for(int i=0;i<5;++i)check(stage.defer(paths,variants,t*100,ready),"all wearers wait for the last batch");

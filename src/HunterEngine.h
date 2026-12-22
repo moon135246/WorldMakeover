@@ -101,6 +101,7 @@ struct Batch {
     int focus{-1};
     unsigned spentUs{};
     bool (*hasModel)(const std::string&){};
+    PrepareTextures defer{};
     bool available() const {return remaining>0 && spentUs<nativeBudgetUs;}
     bool reserve(){
         if(available())return true;
@@ -129,6 +130,7 @@ inline FacePair currentHead(const Owner& o) {
     return {accessory(o,7),accessory(o,6)};
 }
 struct Assembly {
+    std::string model;
     const Costume* row{};
     FacePair before{},after{};
     bool portrait{};
@@ -142,7 +144,8 @@ inline bool prepareAssembly(const Batch& b,State& a,int i,int id,Assembly& plan)
     plan.row=costume(i,id);
     char normal=get<unsigned char>(o.actor,0x7624)?'f':'m';
     char sex=plan.row?plan.row->sex:normal;
-    if(b.hasModel && !b.hasModel(armorPath(piece->model,i,sex)))return false;
+    plan.model=armorPath(piece->model,i,sex);
+    if(b.hasModel && !b.hasModel(plan.model))return false;
     if(i)return true;
     if(!plan.row && !a.head.active())return true;
     plan.before=currentHead(o);
@@ -306,6 +309,7 @@ inline void maintain(State& a,const Observation& o,const HunterView* self,Batch&
                     if(!prepareAssembly(b,a,i,wanted,plan)){
                         v.failed|=bit;l.retryAt=b.now+1500;continue;
                     }
+                    if(b.defer && b.defer(plan.model)){b.queued=true;continue;}
                     l.issued=wanted;l.restoring=restoring;l.issuedAt=b.now;l.pending=true;
                     l.retryAt=b.now+5000;++l.attempts;++counters.retried;
                     dispatch(b,a,i,wanted,restoring,plan);
@@ -385,6 +389,9 @@ inline void maintain(State& a,const Observation& o,const HunterView* self,Batch&
         Assembly plan;
         if(!prepareAssembly(b,a,i,wanted,plan)){
             v.failed|=bit;l.retryAt=b.now+1500;continue;
+        }
+        if(b.defer && b.defer(plan.model)){
+            v.pending|=bit;b.queued=true;continue;
         }
         if(!l.held){
             l.held=true;l.original=current;l.nativeAt=b.now;

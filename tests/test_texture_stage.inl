@@ -1,0 +1,74 @@
+// Synthetic MRL3 plus length-only image files, no game assets or GPU.
+void textureStageTest(Game& g){
+    using namespace wm::textures;
+    auto root=settingsDir/L"texture_stage";
+    fs::create_directories(root/"pl");
+    for(auto path:{"A","B","C"}){
+        auto f=root/"pl"/(std::string(path)+".tex");
+        std::ofstream(f,std::ios::binary).put(0);
+        fs::resize_file(f,42*MiB);
+    }
+    auto table=[&](std::initializer_list<const char*> names){
+        Bytes m(32+272*names.size());
+        std::memcpy(m.data(),"MRL",3);
+        put(m,20,uint32_t(names.size()));put(m,24,uint64_t(32));
+        size_t offset=48;
+        for(auto name:names){
+            std::memcpy(m.data()+offset,name,strlen(name));
+            offset+=272;
+        }
+        std::ofstream(root/"arm.mrl3",std::ios::binary).write((char*)m.data(),m.size());
+    };
+    table({"pl/A","pl/B","PL/a","pl/../pl/C","pl/missing"});
+    check(images(root,"arm").empty(),"small, absent, duplicate or invalid dependencies");
+    table({"pl/A","pl/B","pl/C","PL/a"});
+    auto list=images(root,"arm");
+    check(list.size()==3 && list.front().bytes==42*MiB,"bounded material table and case folding");
+    struct Ref {
+        uintptr_t value=1;
+        Ref(uintptr_t manager,uintptr_t type,const std::string& name,const char* ext){
+            check(manager && type==textureType && name.starts_with("pl\\") &&
+                  std::string_view(ext)==".tex","only named native textures requested");
+        }
+    };
+    Stage<Ref> s;
+    auto held=[&]{return s.jobs.at("arm").held.size();};
+    s.begin(101,100);
+    for(int i=0;i<16;++i)check(s.defer(root,"arm",1) && held()==2,"shared batch and per-frame cap");
+    s.begin(101,120);
+    check(s.defer(root,"arm",1) && held()==3,"no model in last upload frame");
+    s.begin(101,140);
+    check(!s.defer(root,"arm",1) && !s.defer(root,"arm",1) && held()==3,"ready for every wearer");
+    s.begin(101,160);
+    check(s.jobs.empty(),"drop references on frame after mount");
+    check(s.defer(root,"arm",1),"new warmup");
+    s.begin(101,170);
+    check(s.defer(root,"arm",2) && held()==2,"rebuild on hot reload");
+    s.begin(102,190);
+    check(s.jobs.empty(),"new manager invalidates preload");
+    s.defer(root,"arm",2);
+    s.begin(102,610);s.begin(102,630);s.begin(102,650);
+    check(s.jobs.empty(),"cancelled selection cannot pin texture references");
+    fs::resize_file(root/"arm.mrl3",64);
+    check(!s.defer(root,"arm",3),"truncated table uses native path");
+    for(auto path:{"A","B","C"})fs::remove(root/"pl"/(std::string(path)+".tex"));
+
+    g.reset(wolf);g.join(5,wolf);g.stable();
+    g.cfg.self=bath;g.cfg.peers=bath;
+    auto poll=[&](bool warm){
+        Batch b{g.now+=32};b.equip=Game::issue;b.extra=Game::accessoryCall;
+        if(warm)b.defer=[](const std::string&){return true;};
+        g.view=g.scheduler.poll(g.base,g.cfg,b);
+    };
+    poll(true);
+    check(g.calls.empty() && g.clean() && g.view.rows[g.me].pending==31 &&
+          !g.view.rows[5].finished,"warming does not issue, claim or confirm");
+    g.cfg.self=follow;g.cfg.peers=follow;poll(false);
+    check(g.clean() && g.calls.empty(),"undo before assembly is a no-op");
+    g.cfg.self=bath;g.cfg.peers=bath;poll(true);g.leave(5);
+    for(int i=0;i<10;++i)poll(false);
+    check(g.players[g.me].getIds()==bath && g.calls.size()==5,"no command for departed peer");
+    g.cfg.self=follow;g.run(600);
+    check(g.players[g.me].getIds()==wolf && g.clean(),"original survives texture gate");
+    passed("large texture preload, change, cancel, departure and restore");
+}

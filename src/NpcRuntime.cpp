@@ -1,6 +1,7 @@
 #include "Makeover.h"
 #include "NpcPose.h"
 #include "MeshWatch.h"
+#include "TextureStage.h"
 #include "HotReload.h"
 #include "FacePeers.h"
 #include "CostumeCover.h"
@@ -333,6 +334,13 @@ struct Resource {
     }
     ~Resource() { if(value) engine<void(*)(Address)>(0x22174d0)(value); }
 };
+auto& textureStage(){
+    static auto* stage=new textures::Stage<Resource>;
+    return *stage;
+}
+bool stageTextures(const std::string& path){
+    return textureStage().defer(nativeRoot,path,hot::revision(path));
+}
 // Avoid exposing newly requested geometry to every wearer in the same
 // frame as its COPY recording. Preload loose models once per render path.
 // A published stream is not proof of GPU completion; the asynchronous
@@ -352,9 +360,9 @@ template<class Ref> struct ModelStage {
         manager=resources;budget=2;mounted.clear();
         for(auto& [_,entry]:batch)entry.checked=entry.hold=false;
     }
-    template<class Ready>
+    template<class Ready,class Warming=std::nullptr_t>
     bool defer(const std::vector<std::string>& paths,const std::array<VariantPiece,5>& variants,
-               ULONGLONG now,Ready ready){
+               ULONGLONG now,Ready ready,Warming warming=nullptr){
         if(paths.size()!=5)return false;
         bool wait=false;
         // Keep body and arms in separate batches on a full cold load.
@@ -364,6 +372,8 @@ template<class Ref> struct ModelStage {
             auto it=batch.find(path);
             if(it==batch.end()){
                 if(!budget){wait=true;continue;}
+                if constexpr(!std::is_same_v<Warming,std::nullptr_t>)
+                    if(warming(i)){wait=true;continue;}
                 --budget;
                 auto ref=std::make_unique<Ref>(manager,0x51c4330,path,".mod3");
                 batch.emplace(path,Request{std::move(ref),now,true,true});
@@ -661,6 +671,9 @@ void refresh() {
                 deferred=allowed && !scene && prefetch->defer(desired,variants,now,[](const auto& path,Address model){
                     mesh::View view;
                     return mesh::identify(gameBase,mesh::Group{path,model,{}},view);
+                },[&](size_t i){
+                    // A visibility alias can share the original MRL3.
+                    return stageTextures(sources[i]);
                 });
                 if(allowed && !deferred) {
                     auto next=std::make_unique<Outfit>();
@@ -813,12 +826,15 @@ bool supportsFramePoint(const uint8_t* update) {
 void onFrame(SafetyHookContext&) {
     static ULONGLONG next{};
     auto now=GetTickCount64();
-    updateLoadedPeers();
+    textureStage().begin(at<Address>(gameBase,0x5123a00),now);
+    updateLoadedPeers(stageTextures);
     portrait::pruneEyes();
     if(npcVariantsChanged() || now>=next || hot::cycle().npcWake) {
         hot::cycle().npcWake=false;
         next=now+(parts::connected.load()?90:150);
+        const auto before=textureStage().calls;
         refresh();
+        if(textureStage().calls!=before)next=now+25;
     }
 }
 }

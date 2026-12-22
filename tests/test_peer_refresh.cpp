@@ -1,11 +1,13 @@
 // Synthetic controller and roster only. No game files or recorded player data.
 #include "HunterFixture.h"
+#include "../src/TextureStage.h"
 #include "../src/FacePeers.h"
 #include "../src/CostumeCover.h"
 #include "MixedRoster.h"
 #include <cmath>
 using namespace fixture;
 namespace {
+#include "test_texture_stage.inl"
 #include "test_hot_reload.inl"
 #include "test_face_helm.inl"
 #include "test_save_preview.inl"
@@ -367,6 +369,7 @@ int wmain(int argc,wchar_t** argv) {
     try{
         if(argc!=2 || !fs::path(argv[1]).is_absolute())return 2;
         settingsDir=argv[1];Game game;
+        textureStageTest(game);
         costumeCoverage(game);
         costumeAssembly(game);savePreview(game);faceHelm(game);hotReload(game);faceSettings(game);meshRecovery(game);recovery(game);delayed(game);splitSex(game);loading(game);lifecycle(game);personal(game);pressure(game);slowPressure(game);timed(game);mixedLobby(game);
         return 0;

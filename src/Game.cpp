@@ -136,7 +136,7 @@ static bool hunterModelExists(const std::string& path){
     if(fs::is_regular_file(nativeRoot/(path+".mod3"),ec))return true;
     return reinterpret_cast<bool(*)(const char*,uintptr_t)>(base+0x2108170)(path.c_str(),base+0x51c4330);
 }
-void updateLoadedPeers() {
+void updateLoadedPeers(PrepareTextures defer) {
     if(!hunterReady || scanning.test_and_set(std::memory_order_acquire))return;
     struct Unlock {~Unlock(){scanning.clear(std::memory_order_release);}} guard;
     auto now=GetTickCount64();
@@ -148,6 +148,7 @@ void updateLoadedPeers() {
     auto config=rules.load();
     if(!config)return;
     hunter::Batch batch{now};
+    batch.defer=defer;
     batch.hasModel=hunterModelExists;
     batch.equip=setArmor;batch.extra=setAccessory;batch.focus=prioritySeat.exchange(-1);
     batch.helmFace=GetModuleHandleW(L"MHWI-HelmFace.dll")!=nullptr;

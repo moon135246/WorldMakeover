@@ -93,7 +93,8 @@ std::vector<std::wstring> npcChoices(const std::string&);
 bool npcBody(const std::string&);
 bool npcId(const std::string&);
 bool installNpcRuntime(uintptr_t base);
-void updateLoadedPeers();
+using PrepareTextures=bool(*)(const std::string&);
+void updateLoadedPeers(PrepareTextures defer=nullptr);
 void flushHunterLog();
 std::wstring npcResult(const std::string& key);
 // Opaque equality tokens only. The panel never dereferences a game address.
