@@ -1,5 +1,6 @@
 // Isolated D3D12 WARP. No game files, input, windows, or injected DLLs.
 #include "../src/MeshWatch.h"
+#include "../src/WorldUploadHeap/WorldUploadHeap.cpp"
 #include <dxgi1_4.h>
 #include <stdexcept>
 #include <cstdio>
@@ -13,6 +14,74 @@ extern "C" Queue* setupProxy(Queue*,ID3D12Device*,unsigned);
 
 static void check(bool ok,const char* what) {
     if(!ok)throw std::runtime_error(what);
+}
+// Forwarding resource with selectable GetDevice behavior. No game or hooks.
+struct UploadChild {
+    ID3D12Resource* child;
+    HRESULT unknown;
+    bool wrongIdentity=false;
+    HRESULT GetDevice(REFIID id,void** out){
+        *out=nullptr;
+        if(id==__uuidof(IUnknown)){
+            if(unknown==S_FALSE)return S_OK; // malformed success without a pointer
+            if(unknown!=S_OK)return unknown;
+            if(wrongIdentity)return child->QueryInterface(id,out);
+        }
+        return child->GetDevice(id,out);
+    }
+};
+static void uploadChecks(IDXGIFactory4* factory,ID3D12Device* device,bool hardware){
+    using namespace worldheap;
+    const auto id=device->GetAdapterLuid();
+    LUID other=id;other.HighPart^=1;
+    DXGI_ADAPTER_DESC1 desc{};
+    ComPtr<IDXGIAdapter3> adapter;
+    bool fallback=false;
+    check(budgetAdapter(factory,factory,id,adapter,desc,fallback)&&!fallback,"by LUID");
+    if(hardware){
+        adapter.Reset();
+        check(budgetAdapter(factory,nullptr,id,adapter,desc,fallback)&&fallback,"factory1 fallback");
+    }
+    adapter.Reset();
+    check(!budgetAdapter(factory,nullptr,other,adapter,desc,fallback),"wrong LUID");
+    check(!budgetAdapter(factory,factory,{},adapter,desc,fallback),"unknown LUID");
+    for(auto flags:{D3D12_RESOURCE_FLAG_NONE,D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE}){
+        Arena a;a.device=device;a.capturedBytes=2*1024*1024;
+        D3D12_HEAP_PROPERTIES heap{};heap.Type=D3D12_HEAP_TYPE_UPLOAD;
+        heap.CreationNodeMask=heap.VisibleNodeMask=1;
+        D3D12_RESOURCE_DESC r={D3D12_RESOURCE_DIMENSION_BUFFER,0,a.capturedBytes,1,1,1,
+            DXGI_FORMAT_UNKNOWN,{1,0},D3D12_TEXTURE_LAYOUT_ROW_MAJOR,flags};
+        check(SUCCEEDED(device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&r,
+              D3D12_RESOURCE_STATE_GENERIC_READ,nullptr,IID_PPV_ARGS(&a.old)))&&a.verify()==2,"old upload");
+        void* mapped{};
+        check(SUCCEEDED(a.old->Map(0,nullptr,&mapped))&&mapped,"map old");
+        a.map=reinterpret_cast<uintptr_t>(mapped);
+        const char* step{};
+        Candidate next;
+        check(SUCCEEDED(next.prepare(a,4,step))&&next.ownership==Ownership::direct&&
+              next.map&&next.map!=mapped&&next.resource->GetDesc().Width==4*MiB,"prepare upload");
+        UploadChild x{a.old.Get(),E_NOINTERFACE},y{next.resource.Get(),E_NOINTERFACE};
+        check(owners(&x,&y,id)==Ownership::typed,"typed proxy");
+        check(owners(&x,&y,other)==Ownership::mismatch,"proxy reports different adapter");
+        y.unknown=S_OK;
+        check(owners(&x,&y,id)==Ownership::typed,"mixed proxy");
+        y.wrongIdentity=true;
+        check(owners(&x,&y,id)==Ownership::mismatch,"typed fallback cannot override a conflicting ID");
+        x.unknown=S_OK;
+        check(owners(&x,&y,id)==Ownership::mismatch,"direct conflict on same adapter");
+        y.wrongIdentity=false;
+        x.unknown=S_FALSE;
+        check(owners(&x,&y,id)==Ownership::mismatch,"null identity");
+        x.unknown=E_FAIL;
+        check(owners(&x,&y,id)==Ownership::mismatch,"query error");
+        check(owners(&x,&x,id)==Ownership::mismatch,"resource reused");
+        check(a.old->GetDesc().Width==2*MiB,"old retained");
+        a.old->Unmap(0,nullptr);
+    }
+    auto m=worldheap::hardware(device);
+    if(hardware)check(m.known,"device budget");
+    printf("PASS upload proxies hardware=%d ram=%llu free=%llu commit=%llu shared=%llu local=%llu ceiling=%d\n",
+           int(hardware),m.ram,m.free,m.commit,m.sharedFree,m.localFree,choose(m,0).ceiling);
 }
 static ComPtr<Buffer> makeData(ID3D12Device* device){
     ComPtr<Buffer> data;
@@ -47,6 +116,7 @@ int main(int argc,char** argv) try {
     DXGI_ADAPTER_DESC1 desc{};
     check(SUCCEEDED(adapter->GetDesc1(&desc)) && (!hardware || !(desc.Flags&DXGI_ADAPTER_FLAG_SOFTWARE)),"adapter");
     std::printf("adapter %04x:%04x hardware=%d\n",desc.VendorId,desc.DeviceId,int(hardware));
+    uploadChecks(factory.Get(),d.Get(),hardware);
     auto data=makeData(d.Get());
     Layout layout;layout.vb=96;layout.ib=12;
     View original{};
