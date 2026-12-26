@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "Makeover.h"
+#include "WorldUploadHeap/WorldUploadHeap.h"
 #include "NpcVariants.h"
 namespace {
 DWORD WINAPI start(void*) {
@@ -8,6 +9,7 @@ DWORD WINAPI start(void*) {
     if(!GetModuleFileNameW(nullptr,path,32768) ||
        _wcsicmp(fs::path(path).filename().c_str(),L"MonsterHunterWorld.exe")) return 0;
     try {
+        worldheap::start("WorldMakeover");
         nativeRoot=fs::path(path).parent_path()/L"nativePC";
         settingsDir=nativeRoot/L"plugins"/L"WorldMakeover";
         load();

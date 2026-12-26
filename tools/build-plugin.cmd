@@ -42,7 +42,7 @@ pushd "%LIBDIR%" || exit /b 1
 cl /nologo /experimental:deterministic /pathmap:"%ROOT%"=WorldMakeover /TC /O2 /MT /c /DZYDIS_STATIC_BUILD /DZYCORE_STATIC_BUILD /I"%LIBDIR%" Zydis.c /Fo"%OUT%\Zydis.obj"
 if errorlevel 1 exit /b 1
 popd
-cl /nologo /experimental:deterministic /pathmap:"%ROOT%"=WorldMakeover /std:c++latest /utf-8 /O2 /MT /W4 /EHsc /LD /DUNICODE /D_UNICODE /DZYDIS_STATIC_BUILD /DZYCORE_STATIC_BUILD /I"%LIBDIR%" "%SRC%\Plugin.cpp" "%SRC%\Game.cpp" "%SRC%\HunterVariants.cpp" "%SRC%\Settings.cpp" "%SRC%\NpcLabels.cpp" "%SRC%\NpcRuntime.cpp" "%SRC%\NpcPose.cpp" "%SRC%\NpcVariants.cpp" "%SRC%\Panel.cpp" "%LIBDIR%\safetyhook.cpp" Zydis.obj WorldMakeover.res /FeWorldMakeover.dll /link /Brepro /INCREMENTAL:NO user32.lib gdi32.lib dwmapi.lib gdiplus.lib comctl32.lib
+cl /nologo /experimental:deterministic /pathmap:"%ROOT%"=WorldMakeover /std:c++latest /utf-8 /O2 /MT /W4 /EHsc /LD /DUNICODE /D_UNICODE /DZYDIS_STATIC_BUILD /DZYCORE_STATIC_BUILD /I"%LIBDIR%" "%SRC%\Plugin.cpp" "%SRC%\WorldUploadHeap\WorldUploadHeap.cpp" "%SRC%\Game.cpp" "%SRC%\HunterVariants.cpp" "%SRC%\Settings.cpp" "%SRC%\NpcLabels.cpp" "%SRC%\NpcRuntime.cpp" "%SRC%\NpcPose.cpp" "%SRC%\NpcVariants.cpp" "%SRC%\Panel.cpp" "%LIBDIR%\safetyhook.cpp" Zydis.obj WorldMakeover.res /FeWorldMakeover.dll /link /Brepro /INCREMENTAL:NO user32.lib gdi32.lib dwmapi.lib gdiplus.lib comctl32.lib
 if errorlevel 1 exit /b 1
 popd
 pushd "%OUT%" || exit /b 1

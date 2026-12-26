@@ -22,11 +22,11 @@ inline Box tabBox(int n,bool npc) {
     return {20+width*n,163,width-3,36};
 }
 inline Box gender(int male) {return {351.f+90*male,116,86,37};}
-inline Box search(bool npc) {return {20,116,npc?320.f:507.f,37};}
+inline Box search(bool npc) {return {20,116,npc?225.f:412.f,37};}
 inline Box sourceRow(int at) {return {18,gridY+rowH*at,497,rowH};}
 inline Box iconBox(int at,int i) {return {slotsX+i*colW+7,gridY+rowH*at+5,43,43};}
 inline Box currentRow(int i) {return {18,70.f+55*i,312,55};}
-enum class Hit { None, Close, Source, Clear, Search, Gender, Category, Track, Slot, ResetSet, Reset, Inherit, Native, Copy, Switch, HandlerMode, Link, NextInstance, LocalFace };
+enum class Hit { None, Close, Source, Clear, Search, Gender, Category, Track, Slot, ResetSet, Reset, Inherit, Native, Copy, Switch, HandlerMode, Link, NextInstance, LocalFace, Heap, HeapMode };
 inline Hit modeHit(int a){return a==0?Hit::Inherit:a==1?Hit::Native:Hit::Copy;}
 inline int modeValue(int a){return a==0?inheritPeer:a==1?-1:copyLocal;}
 inline Box peerRow(int i){return {18,92.f+92*i,312,91};}

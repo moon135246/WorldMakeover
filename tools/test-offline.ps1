@@ -18,13 +18,13 @@ try{
     & (Join-Path $PSScriptRoot 'test-offline.cmd')
     if($LASTEXITCODE){throw "Test failed ($LASTEXITCODE). Logs in $out"}
     $logs=@(Get-ChildItem -LiteralPath $out -Directory -Filter 'test_*' | ForEach-Object {Join-Path $_.FullName 'results.log'})
-    if($logs.Count -ne 10){throw 'Missing test logs'}
+    if($logs.Count -ne 11){throw 'Missing test logs'}
     foreach($log in $logs){
         if(!(Test-Path -LiteralPath $log -PathType Leaf) -or !(Get-Item -LiteralPath $log).Length){
             throw "Missing or empty test log: $log"
         }
     }
-    Write-Output "PASS all ten suites. Reports in $out"
+    Write-Output "PASS all eleven suites. Reports in $out"
 }finally{
     $env:TEMP,$env:TMP,$env:WMP_OUT,$env:WMP_TEST=$old
 }

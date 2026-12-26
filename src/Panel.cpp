@@ -1,5 +1,6 @@
 #include "PanelService.h"
 #include "HubWardrobe.h"
+#include "WorldUploadHeap/WorldUploadHeap.h"
 #include <commctrl.h>
 #include <windowsx.h>
 
@@ -281,7 +282,9 @@ struct Surface {
         if(!service.send(std::move(request)))notice(L"操作过快，请稍后再试");
         else {v.message.clear();repaint();}
     }
+    #include "HeapPanel.inl"
     void deactivate(){
+        heapOpen=heapError=false;confirmed=-1;
         if(shown)service.link.request.store({});
         if(GetCapture()==panel)ReleaseCapture();
         if(combo && IsWindow(combo))SendMessageW(combo,CB_SHOWDROPDOWN,FALSE,0);
@@ -302,6 +305,7 @@ struct Surface {
     }
     void switchPane(bool right){
         if(!embedded || layout.split)return;
+        if(right){heapOpen=false;confirmed=-1;}
         details=right;layout.details=right;
         v.cursor={};pressed={};keyboard=false;wheel=0;positionFilter();repaint();
     }
@@ -315,6 +319,8 @@ struct Surface {
                 apply(c.at?Action::Separate:Action::Unified);
             break;
         case Hit::Switch:switchPane(!details);break;
+        case Hit::Heap:toggleHeap();break;
+        case Hit::HeapMode:chooseHeap(c.at);break;
         case Hit::Close:hide();break;
         case Hit::Category:v.tab=Tab(c.at);service.refresh();fillRows(true);break;
         case Hit::Gender:if(v.tab!=Tab::Singles) {v.male=c.at!=0;fillRows(true);}break;
@@ -338,7 +344,11 @@ struct Surface {
     }
 
     Cursor hit(float x,float y) const {
-        return embedded?layout.hit(v,x,y):v.hit(x,y,rightX);
+        auto c=heapHit(x,y);
+        if(c.hit!=Hit::None)return c;
+        c=embedded?layout.hit(v,x,y):v.hit(x,y,rightX);
+        if(heapOpen && (!embedded || layout.list()) && x<(embedded?layout.left:leftW) && y>=heapButton().y+heapButton().h)return {};
+        return c;
     }
     Box thumb() const {return embedded?layout.knob(v):v.thumb();}
     void hover(float x,float y) {
@@ -394,9 +404,9 @@ struct Surface {
         Wearing worn(v.target,v.state,*cfg);
         if(embedded){
             if(!client.right || !client.bottom)return;
-            buffered(dc,0,client.right,client.bottom,[&](auto& p){paintPage(p,layout,v,worn,shortcuts);});
+            buffered(dc,0,client.right,client.bottom,[&](auto& p){paintPage(p,layout,v,worn,shortcuts);paintHeap(p);});
         }else{
-            buffered(dc,0,px(leftW),px(leftH),[&](auto& p){paintLeft(p,v,worn);});
+            buffered(dc,0,px(leftW),px(leftH),[&](auto& p){paintLeft(p,v,worn);paintHeap(p);});
             buffered(dc,px(rightX),px(rightW),px(v.height()),[&](auto& p){paintRight(p,v,worn);});
         }
     }
@@ -475,6 +485,24 @@ struct Surface {
         if(!shown || SendMessageW(combo,CB_GETDROPPEDSTATE,0,0) ||
             SendMessageW(costumes,CB_GETDROPPEDSTATE,0,0))return false;
         bool ctrl=(GetKeyState(VK_CONTROL)&0x8000)!=0;
+        if(ctrl && key=='U'){
+            if(!(flags&(1UL<<30))){switchPane(false);toggleHeap();}return true;
+        }
+        if(heapOpen && (!embedded || layout.list()) && from==panel && !ctrl){
+            if(key==VK_ESCAPE){toggleHeap();return true;}
+            if(key>=VK_LEFT && key<=VK_DOWN){
+                int at=v.cursor.hit==Hit::HeapMode && v.cursor.at>=0?v.cursor.at:0;
+                int next=key==VK_LEFT?(at+6)%7:key==VK_RIGHT?(at+1)%7:
+                         at>=4?at-4:std::min(6,at+4);
+                if(next!=confirmed)confirmed=-1;
+                setCursor({Hit::HeapMode,next});return true;
+            }
+            if(key==VK_SPACE || key==VK_RETURN){
+                if(!(flags&(1UL<<30)) && v.cursor.hit==Hit::HeapMode)chooseHeap(v.cursor.at);
+                return true;
+            }
+            if(key==VK_HOME || key==VK_END || key=='F')return true;
+        }
         if(embedded && (key==VK_ESCAPE || (!ctrl && shortcuts.owns(int(key)) && from!=filter)))return false;
         if(key==VK_ESCAPE){
             if(from==filter)SetFocus(panel);else hide();
@@ -520,6 +548,7 @@ struct Surface {
             }
             return false;
         }
+        if(heapOpen && from==filter && (key==VK_RETURN || key==VK_DOWN)){SetFocus(panel);return true;}
         if(from==filter && (key==VK_RETURN || key==VK_DOWN)){
             SetFocus(panel);navigation(VK_HOME);return true;
         }
@@ -725,6 +754,10 @@ struct Surface {
         if(!SendMessageW(combo,CB_GETDROPPEDSTATE,0,0) &&
            !SendMessageW(costumes,CB_GETDROPPEDSTATE,0,0) && GetCapture()!=panel)refreshList();
         refreshStatus();
+        if(heapOpen){
+            if(confirmed>=0 && GetTickCount64()>=confirmUntil)confirmed=-1;
+            repaint();
+        }
         if(!v.message.empty() && GetTickCount64()>=messageUntil){v.message.clear();repaint();}
     }
     LRESULT event(HWND w,UINT m,WPARAM wp,LPARAM lp) {
@@ -802,7 +835,7 @@ struct Surface {
         }
         case WM_CAPTURECHANGED:drag=false;pressed={};return 0;
         case WM_MOUSEWHEEL: {
-            if(embedded && !layout.list())return 0;
+            if(heapOpen || (embedded && !layout.list()))return 0;
             wheel+=GET_WHEEL_DELTA_WPARAM(wp);
             if(int lines=wheel/WHEEL_DELTA) {scroll(-3*lines);wheel%=WHEEL_DELTA;}
             POINT pt{};GetCursorPos(&pt);ScreenToClient(w,&pt);

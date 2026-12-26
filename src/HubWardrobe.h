@@ -54,7 +54,7 @@ struct HubLayout {
     Box changePane() const {return {left-pad-91,10,91,head-17};}
     float inputH() const {return shortPage?24.f:roomy?35.f:30.f;}
     Box searchBox(bool npc) const {
-        return {pad,head+handlerSpace+7,left-2*pad-(npc?128:0),inputH()};
+        return {pad,head+handlerSpace+7,left-2*pad-(npc?128:0)-76,inputH()};
     }
     Box sexBox(int i) const {
         return {left-pad-121+62*i,head+handlerSpace+7,59,inputH()};
