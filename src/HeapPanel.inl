@@ -4,8 +4,15 @@
     bool heapOpen{},heapError{};
     int confirmed{-1};
     ULONGLONG confirmUntil{};
+    void setHeapVisible(bool visible){
+        if(v.heapVisible==visible)return;
+        v.heapVisible=visible;
+        heapOpen=heapError=false;confirmed=-1;confirmUntil=0;
+        pressed={};v.cursor={};
+        positionFilter();repaint();
+    }
     Box heapButton() const {
-        auto b=embedded?layout.searchBox(v.target.npc()):search(v.target.npc());
+        auto b=embedded?layout.searchBox(v):v.searchBox();
         return {b.x+b.w+7,b.y+(embedded?0:v.extra()),embedded?69.f:88.f,b.h};
     }
     Box heapArea() const {
@@ -21,7 +28,7 @@
         return {b.x+10+i%4*step,b.y+59+(i/4)*h,(i==6?2:1)*step-5,h-4};
     }
     Cursor heapHit(float x,float y) const {
-        if(embedded && !layout.list())return {};
+        if(!v.heapVisible || (embedded && !layout.list()))return {};
         if(heapButton().has(x,y))return {Hit::Heap};
         if(heapOpen && heapArea().has(x,y)){
             for(int i=0;i<7;i++)if(heapChoice(i).has(x,y))return {Hit::HeapMode,i};
@@ -30,11 +37,12 @@
         return {};
     }
     void toggleHeap(){
+        if(!v.heapVisible)return;
         heapOpen=!heapOpen;heapError=false;confirmed=-1;
         v.cursor={};SetFocus(panel);repaint();
     }
     void chooseHeap(int i){
-        if(!heapOpen || i<0 || i>=7)return;
+        if(!v.heapVisible || !heapOpen || i<0 || i>=7)return;
         if(modes[i]==1024 && (confirmed!=i || GetTickCount64()>=confirmUntil)){
             heapError=false;confirmed=i;confirmUntil=GetTickCount64()+10000;repaint();return;
         }
@@ -42,7 +50,7 @@
         heapError=!worldheap::configure(modes[i]);repaint();
     }
     void paintHeap(Brushwork& p) const {
-        if(embedded && !layout.list())return;
+        if(!v.heapVisible || (embedded && !layout.list()))return;
         auto button=heapButton();
         auto overButton=v.cursor.hit==Hit::Heap;
         auto label=heapOpen?ui::tr(L"‹ 返回",L"‹ Back"):ui::tr(L"上传堆",L"Heap");

@@ -142,7 +142,7 @@ void render(fs::path dest){
         HubLayout l;l.resize(w,h,96,false,true);
         v.pageSize=l.count;
         auto modeBar=l.bar();
-        require(modeBar.choices().w>=166 && modeBar.choices().y+modeBar.choices().h<l.searchBox(true).y,"modeBar space");
+        require(modeBar.choices().w>=166 && modeBar.choices().y+modeBar.choices().h<l.searchBox(v).y,"modeBar space");
         for(int i=0;i<2;i++) {
             auto b=modeBar.mode(i);
             require(l.hit(v,b.x+4,b.y+4)==Cursor{Hit::HandlerMode,i},"button zones");
@@ -167,7 +167,7 @@ void render(fs::path dest){
          section(l.selector(),[&](float w,float h){hubTarget(p,w,h,v.target,false);});
          for(int i=0;i<2;i++)section(l.themeBox(i),[&](float w,float h){auto option=i?Theme::Classic:Theme::Light;p.themeButton(w,h,option,skin==option,false,false);});
          if(l.list()){
-           auto b=l.searchBox(true);p.text({b.x+29,b.y,b.w-58,b.h},L"搜索套装名或 pl 编号",13.4f,p.colors.hint);
+           auto b=l.searchBox(v);p.text({b.x+29,b.y,b.w-58,b.h},L"搜索套装名或 pl 编号",13.4f,p.colors.hint);
            if(v.target.separate())section(l.bar().choices(),[&](float w,float h){hubTarget(p,w,h,Target{"",handlerCostumes[v.target.costume].title},false);});
          }
         }

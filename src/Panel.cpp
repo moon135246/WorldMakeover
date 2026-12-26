@@ -212,7 +212,7 @@ struct Surface {
         if(!visible && GetFocus()==filter)SetFocus(panel);
         ShowWindow(filter,visible?SW_SHOWNA:SW_HIDE);
         if(!visible)return;
-        auto b=embedded?layout.searchBox(v.target.npc()):search(v.target.npc());
+        auto b=embedded?layout.searchBox(v):v.searchBox();
         if(!embedded)b.y+=v.extra();
         float inset=embedded?29.f:36.f;
         float h=embedded?std::min(b.h-3,22.f):25.f;
@@ -294,6 +294,7 @@ struct Surface {
     }
     void activate(){
         shown=true;panelShown=true;rescanHunters=true;service.refresh();
+        setHeapVisible(worldheap::dx12Active());
         refreshList();refreshStatus();repaint();
     }
     void hide(){
@@ -485,7 +486,7 @@ struct Surface {
         if(!shown || SendMessageW(combo,CB_GETDROPPEDSTATE,0,0) ||
             SendMessageW(costumes,CB_GETDROPPEDSTATE,0,0))return false;
         bool ctrl=(GetKeyState(VK_CONTROL)&0x8000)!=0;
-        if(ctrl && key=='U'){
+        if(ctrl && key=='U' && v.heapVisible){
             if(!(flags&(1UL<<30))){switchPane(false);toggleHeap();}return true;
         }
         if(heapOpen && (!embedded || layout.list()) && from==panel && !ctrl){
@@ -754,6 +755,7 @@ struct Surface {
         if(!SendMessageW(combo,CB_GETDROPPEDSTATE,0,0) &&
            !SendMessageW(costumes,CB_GETDROPPEDSTATE,0,0) && GetCapture()!=panel)refreshList();
         refreshStatus();
+        setHeapVisible(worldheap::dx12Active());
         if(heapOpen){
             if(confirmed>=0 && GetTickCount64()>=confirmUntil)confirmed=-1;
             repaint();

@@ -53,8 +53,8 @@ struct HubLayout {
     }
     Box changePane() const {return {left-pad-91,10,91,head-17};}
     float inputH() const {return shortPage?24.f:roomy?35.f:30.f;}
-    Box searchBox(bool npc) const {
-        return {pad,head+handlerSpace+7,left-2*pad-(npc?128:0)-76,inputH()};
+    Box searchBox(const View& v) const {
+        return {pad,head+handlerSpace+7,left-2*pad-(v.target.npc()?128:0)-(v.heapVisible?76:0),inputH()};
     }
     Box sexBox(int i) const {
         return {left-pad-121+62*i,head+handlerSpace+7,59,inputH()};
@@ -151,7 +151,7 @@ struct HubLayout {
         if(!list() || x<0 || x>=left || y<0 || y>=height)return {};
         bool npc=v.target.npc();
         if(v.target.handler() && bar().box.has(x,y))return bar().hit(x,y);
-        auto filter=searchBox(npc);
+        auto filter=searchBox(v);
         if(filter.has(x,y))return {v.filtering && x>filter.x+filter.w-27?Hit::Clear:Hit::Search};
         if(npc && v.tab!=Tab::Singles)for(int i=0;i<2;i++)if(sexBox(i).has(x,y))return {Hit::Gender,i};
         for(int i=0;i<(npc?5:4);i++)if(tab(i,npc).has(x,y))return {Hit::Category,i};
@@ -196,7 +196,7 @@ inline void hubTarget(Brushwork& p,float w,float h,const Target& t,bool focused)
 inline void hubList(Brushwork& p,const HubLayout& l,const View& v,const Wearing& worn,hub::Keys keys) {
     bool npc=v.target.npc(),single=v.tab==Tab::Singles;
     if(v.target.handler())paintModes(p,v,l.bar(),13.3f);
-    auto s=l.searchBox(npc);
+    auto s=l.searchBox(v);
     p.fill(s,p.colors.input);p.border(s.inset(.65f),p.colors.divider);
     magnifier(p,s.x+14,s.y+s.h*.48f);
     if(v.filtering)cross(p,{s.x+s.w-27,s.y,27,s.h},v.cursor.hit==Hit::Clear);

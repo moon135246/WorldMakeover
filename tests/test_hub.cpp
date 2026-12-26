@@ -63,6 +63,34 @@ void binding(){
     }
     pass("registration rejection, conflict, busy unregister, no registration after retirement");
 }
+void heapVisibility(){
+    Panels panels;
+    for(auto page:{&panels.hosted,&panels.popup})
+    for(auto target:{Target{"self",L"本地猎人"},bar,Target{"npc002",L"接待员",true}}){
+        auto& w=*page;
+        w.v.target=target;
+        w.layout.resize(975,627,144,false,target.handler());
+        auto box=[&](){return w.embedded?w.layout.searchBox(w.v):w.v.searchBox();};
+        auto wide=box();
+        w.setHeapVisible(true);
+        auto narrow=box(),button=w.heapButton();
+        auto x=button.x+button.w/2,y=button.y+button.h/2;
+        require(w.hit(x,y).hit==Hit::Heap && narrow.w<wide.w,"DX12 heap button");
+        require(std::abs(wide.x+wide.w-button.x-button.w)<.01f,"button fits search row");
+        w.heapOpen=true;w.chooseHeap(6);
+        require(w.confirmed==6,"pending 1024 confirmation");
+        w.pressed=w.v.cursor={Hit::HeapMode,6};
+        w.setHeapVisible(false);
+        require(!w.heapOpen && w.confirmed==-1 && w.pressed.hit==Hit::None &&
+                w.v.cursor.hit==Hit::None,"hide cancels confirmation and pointer state");
+        w.click({Hit::Heap});w.click({Hit::HeapMode,6});
+        require(!w.heapOpen && w.confirmed==-1 && w.hit(x,y).hit==Hit::Search,"DX11 reuses button space");
+        w.v.filtering=true;
+        require(w.hit(wide.x+wide.w-4,y).hit==Hit::Clear,"clear moved to wide edge");
+        w.v.filtering=false;
+    }
+    pass("DX12 heap visibility and DX11 search, standalone and embedded");
+}
 void shotStyle(const fs::path& out,const Contents& data,View v,int w,int h,int dpi,bool right,Theme skin){
     HubLayout l;l.resize(w,h,dpi,right);v.pageSize=l.count;
     v.rows=data.catalog.rows(v.target.npc(),v.male,v.tab,L"",&data.singles);
@@ -80,8 +108,12 @@ void shotStyle(const fs::path& out,const Contents& data,View v,int w,int h,int d
             p.themeButton(box.w,box.h,option,skin==option,false,false);g.Restore(prev);
         }
         if(l.list()){
-            auto f=l.searchBox(v.target.npc());
+            auto f=l.searchBox(v);
             p.text({f.x+29,f.y,f.w-58,f.h},f.w-58<156?ui::tr(L"搜索套装 / pl",L"Search / pl"):ui::tr(L"搜索套装名或 pl 编号",L"Search by set or pl ID"),13.4f,p.colors.hint);
+            PanelService service;
+            Surface page(service,true);
+            page.layout=l;page.v=v;
+            page.paintHeap(p);
         }
     }
     savePng(bm,out);
@@ -130,7 +162,7 @@ void verifyLayouts(const Contents& data){
                 "theme control clipped or overlaps a neighbor");
             if(!l.split)hit(l.changePane(),Hit::Switch);
             if(l.list()){
-                hit(l.searchBox(v.target.npc()),Hit::Search);
+                hit(l.searchBox(v),Hit::Search);
                 if(v.target.npc())for(int i=0;i<2;i++)hit(l.sexBox(i),Hit::Gender,i);
                 for(int i=0;i<(v.target.npc()?5:4);i++)hit(l.tab(i,v.target.npc()),Hit::Category,i);
                 for(int start:{0,std::max(0,v.maxFirst())}){
@@ -205,6 +237,9 @@ void operations(const fs::path& dest){
     issue(self,Action::Equip,-1,mine[0]);issue(self,Action::Equip,3,mine[1]);s.drain();
     require(rules.load()->self==Slots{300,300,300,512,300},"local mix");
     v={};shot(dest/L"猎人-正常.png",*d,v,650,418,96);
+    v.heapVisible=true;
+    shot(dest/L"猎人-DX12.png",*d,v,650,418,96);
+    v.heapVisible=false;
     issue(gang,Action::Copy);issue(gang,Action::Equip,3,mine[0]);s.drain();
     require(rules.load()->peers==Slots{-2,-2,-2,300,-2},"global copy and fixed waist");
     auto stored=fileText(settingsDir/L"rules.txt");
@@ -243,7 +278,7 @@ int wmain(int argc,wchar_t** argv)try{
     require(argc==3 && fs::path(argv[1]).is_absolute() && fs::path(argv[2]).is_absolute(),"arguments");
     Gdiplus::GdiplusStartupInput in;ULONG_PTR token{};
     require(Gdiplus::GdiplusStartup(&token,&in,nullptr)==Gdiplus::Ok,"GDI+ init");
-    setup(argv[1]);binding();operations(argv[2]);
+    setup(argv[1]);binding();heapVisibility();operations(argv[2]);
     Gdiplus::GdiplusShutdown(token);
     pass("isolated UI and worker");return 0;
 }catch(const std::exception& e){std::cerr<<"FAIL "<<e.what()<<std::endl;return 1;}

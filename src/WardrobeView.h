@@ -22,7 +22,6 @@ inline Box tabBox(int n,bool npc) {
     return {20+width*n,163,width-3,36};
 }
 inline Box gender(int male) {return {351.f+90*male,116,86,37};}
-inline Box search(bool npc) {return {20,116,npc?225.f:412.f,37};}
 inline Box sourceRow(int at) {return {18,gridY+rowH*at,497,rowH};}
 inline Box iconBox(int at,int i) {return {slotsX+i*colW+7,gridY+rowH*at+5,43,43};}
 inline Box currentRow(int i) {return {18,70.f+55*i,312,55};}
@@ -71,7 +70,10 @@ struct View {
     Target target{"self",L"本地猎人"};
     NpcStatus state{};
     Tab tab{};
-    bool male{},filtering{},showLink{};
+    bool male{},filtering{},showLink{},heapVisible{};
+    Box searchBox() const {
+        return {20,116,(target.npc()?320.f:507.f)-(heapVisible?95.f:0.f),37};
+    }
     unsigned instance{},instances{},diffBits{},fileBits{};
     Subject subject;
     std::shared_ptr<const Reading> reading;
@@ -153,11 +155,11 @@ struct View {
         }
         if(closeBox.has(x,y)) return {Hit::Close};
         if(target.handler()){
-            if(y<search(npc).y+extra())return popupBar().hit(x,y);
+            if(y<searchBox().y+extra())return popupBar().hit(x,y);
             if(y>=gridY+gridH)return {};
             y-=extra();
         }
-        auto box=search(npc);
+        auto box=searchBox();
         if(box.has(x,y)) return {filtering && x>box.x+box.w-33?Hit::Clear:Hit::Search};
         if(npc) for(int i=0;i<2;i++) if(gender(i).has(x,y)) return {Hit::Gender,i};
         for(int i=0;i<(npc?5:4);i++) if(tabBox(i,npc).has(x,y)) return {Hit::Category,i};
@@ -337,7 +339,7 @@ inline void paintLeft(Brushwork& p,const View& v,const Wearing& worn) {
         paintModes(p,v,popupBar(),16);
         p.g.TranslateTransform(0,v.extra());
     }
-    auto s=search(npc);
+    auto s=v.searchBox();
     p.fill(s,p.colors.input);p.border(s.inset(.5f),p.colors.divider);
     magnifier(p,s.x+18,s.y+17);
     if(v.filtering) cross(p,{s.x+s.w-33,s.y,33,s.h},v.cursor.hit==Hit::Clear);

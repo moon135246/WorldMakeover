@@ -99,6 +99,7 @@ void settings(const fs::path& fixture){
     check(writeNew(other,"fixture") && external(fixture),"external owner");
     check(writeNew(fixture/L"config.ini","[GRAPHICS]\r\nEnableDX12=On\r\n") && !dx12(fixture),"only one flag");
     check(writeNew(fixture/L"graphics_option.ini","[GraphicsOption]\r\nDirectX12Enable=ON\r\n") && dx12(fixture),"DX12");
+    check(!dx12Active() && load(dir)==1024,"INI and published capacity do not imply a live DX12 renderer");
     local.store(nullptr);
 }
 }
