@@ -1,6 +1,7 @@
 #pragma once
 #include "Makeover.h"
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <fstream>
 #include <set>
@@ -10,6 +11,7 @@
 namespace wm::textures {
 inline constexpr uint64_t MiB=1ull<<20;
 inline constexpr uint64_t batchBytes=96*MiB;
+inline constexpr uint64_t maxBatch11=3*batchBytes;
 inline constexpr uintptr_t textureType=0x51c5468; // rTexture on Steam 421810
 struct Image {
     std::string path;
@@ -61,7 +63,7 @@ inline std::vector<Image> images(const fs::path& root,const std::string& model){
 // The game's DX12 192 MiB COPY upload heap can wrap within ONE model request.
 // Load large loose dependencies through the native manager in earlier frames.
 // Never touch an upload buffer, claim a lease or keep a wearer pointer here.
-template<class Ref> struct Stage {
+template<class Ref,class Clock=std::chrono::steady_clock> struct Stage {
     // Only overlapping plans share an acquisition. Reserve even the tail of
     // each plan so a faster part can mount before a slower one reaches it.
     struct Slot {
@@ -79,17 +81,40 @@ template<class Ref> struct Stage {
     };
     std::map<std::string,Job> jobs;
     uintptr_t manager{};
-    uint64_t frame{},now{},spent{};
+    uint64_t frame{},now{},spent{},limit=batchBytes;
+    using Allowance=uint64_t(*)();
+    Allowance allowance{};
+    typename Clock::time_point started{};
+    bool checked{},failed{};
     unsigned calls{};
-    void begin(uintptr_t source,uint64_t tick) {
+    void begin(uintptr_t source,uint64_t tick,Allowance extra=nullptr) {
         if(manager!=source){jobs.clear();pool.clear();}
         manager=source;now=tick;spent=0;calls=0;++frame;
+        allowance=extra;checked=failed=false;limit=batchBytes;
         std::erase_if(jobs,[&](auto& it){
             // Allow the next poll even across a single slow frame.
             const auto& job=it.second;
             return job.consumed || (now-job.used>350 && frame>job.touched+2);
         });
         std::erase_if(pool,[](const auto& it){return it.second.expired();});
+    }
+    // Accounting is by loose file size, not GPU upload bytes. Only admit
+    // extra requests after fast successful calls on a verified DX11 device.
+    // One slow call cannot be preempted. Include time spent between jobs.
+    bool admit(uint64_t bytes) {
+        if(calls>=16)return false;
+        if(!calls){
+            if(allowance)started=Clock::now();
+            return true;
+        }
+        if(spent+bytes<=batchBytes)return true;
+        if(!allowance || failed || bytes>batchBytes || (calls==1 && spent>batchBytes))return false;
+        auto fast=[&]{return Clock::now()-started < std::chrono::milliseconds(1);};
+        if(!checked){
+            checked=true;
+            if(fast())limit=std::clamp(allowance(),batchBytes,maxBatch11);
+        }
+        return spent+bytes<=limit && fast();
     }
     bool defer(const fs::path& root,const std::string& path,uint64_t stamp) {
         if(!manager || path.empty())return false;
@@ -118,10 +143,11 @@ template<class Ref> struct Stage {
                 continue;
             }
             // One image larger than the allowance must still make progress.
-            if(calls>=16 || (spent && spent+tex.bytes>batchBytes))return true;
+            if(!admit(tex.bytes))return true;
             auto ref=std::make_unique<Ref>(manager,textureType,tex.path,".tex");
             // A failed request still spends budget but is never shared.
             if(ref->value){slot.ref=std::move(ref);slot.acquired=frame;}
+            else failed=true;
             job.last=frame;
             ++job.next;++calls;spent+=tex.bytes;
         }

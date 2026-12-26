@@ -1,4 +1,9 @@
 // Synthetic MRL3 plus length-only image files, no game assets or GPU.
+struct TextureClock {
+    using time_point=std::chrono::steady_clock::time_point;
+    static inline time_point tick{};
+    static time_point now(){return tick;}
+};
 void textureStageTest(Game& g){
     using namespace wm::textures;
     auto root=settingsDir/L"texture_stage";
@@ -27,11 +32,44 @@ void textureStageTest(Game& g){
     struct Ref {
         uintptr_t value=1;
         Ref(uintptr_t manager,uintptr_t type,const std::string& name,const char* ext){
-            value=manager!=103 || name!="pl\\A";
+            value=manager!=107 && (manager!=103 || name!="pl\\A");
             check(manager && type==textureType && (name.starts_with("pl\\") || name.starts_with("PL\\")) &&
                   std::string_view(ext)==".tex","only named native textures requested");
         }
     };
+    {
+        using namespace std::chrono;
+        Stage<Ref,TextureClock> flex;
+        static unsigned queries;
+        auto extra=[]()->uint64_t{++queries;return 999*MiB;};
+        queries=0;
+        flex.begin(101,1,extra);
+        check(flex.defer(root,"arm",1) && flex.calls==3 && flex.spent==126*MiB &&
+              queries==1 && flex.limit==288*MiB,"fast qualified batch, clamped once");
+        flex.begin(101,2,extra);
+        check(!flex.defer(root,"arm",1) && flex.limit==batchBytes && queries==1,"no query after final-frame wait");
+        flex.begin(101,3,extra);
+        check(flex.admit(85*MiB),"first request starts clock");
+        flex.calls=1;flex.spent=85*MiB;
+        TextureClock::tick+=milliseconds(1);
+        check(!flex.admit(12*MiB) && flex.admit(11*MiB) && queries==1,"slow call keeps original byte ceiling");
+        flex.begin(101,4,extra);
+        flex.admit(85*MiB);flex.calls=1;flex.spent=85*MiB;
+        check(flex.admit(85*MiB) && queries==2,"one extra fast request");
+        flex.calls=2;flex.spent+=85*MiB;
+        TextureClock::tick+=milliseconds(2);
+        check(!flex.admit(1) && queries==2,"stop extra work immediately after a slow request");
+        flex.begin(107,5,extra);
+        check(flex.defer(root,"arm",1) && flex.failed && flex.calls==2 && queries==2,"failure closes extra allowance");
+        flex.begin(101,6,extra);
+        check(flex.admit(120*MiB),"one oversize request");
+        flex.calls=1;flex.spent=120*MiB;
+        check(!flex.admit(1),"oversized request remains alone");
+        flex.calls=16;flex.spent=10;
+        check(!flex.admit(1),"16 requests per frame even with large allowance");
+        flex.begin(101,7,[]()->uint64_t{TextureClock::tick+=milliseconds(1);return maxBatch11;});
+        check(flex.defer(root,"arm",1) && flex.calls==2,"slow budget observation consumes the time allowance");
+    }
     Stage<Ref> s;
     auto held=[&]{
         auto& slots=s.jobs.at("arm").slots;

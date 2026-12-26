@@ -22,6 +22,18 @@ int main() try {
     testEffectiveFace();
     testMeshHealth();
     {
+        using namespace wm::textures;
+        constexpr auto gb=1024*MiB;
+        check(ceiling11(true,8*gb,4*gb,gb,8*gb,8*gb)==288*MiB &&
+              ceiling11(true,4*gb,2*gb,gb,4*gb,4*gb)==192*MiB,"DX11 tiers depend on current headroom");
+        check(ceiling11(false,8*gb,4*gb,gb,8*gb,8*gb)==batchBytes &&
+              ceiling11(true,8*gb,0,gb,8*gb,8*gb)==batchBytes &&
+              ceiling11(true,8*gb,4*gb,0,8*gb,8*gb)==batchBytes &&
+              ceiling11(true,8*gb,4*gb,gb,3*gb,8*gb)==batchBytes &&
+              ceiling11(true,8*gb,4*gb,gb,8*gb,3*gb)==batchBytes &&
+              ceiling11(true,3*gb,4*gb,gb,8*gb,8*gb)==batchBytes,"UMA, unknown or pressured stays conservative");
+    }
+    {
         using namespace wm::mesh;
         D3D11_BUFFER_DESC d{};
         d.ByteWidth=96;d.BindFlags=9;d.Usage=D3D11_USAGE_IMMUTABLE;
@@ -48,6 +60,7 @@ int main() try {
         check(published() && !snapshot11(base,"pl\\b",addr(model),v),"DX11 validates model path and both wrappers");
         put(renderer,0x1470,uintptr_t(4));
         check(!published(),"DX12 renderer never enters the DX11 probe");
+        check(wm::textures::allowance11(base)==wm::textures::batchBytes,"DX12 texture staging unchanged");
         put(renderer,0x1470,uintptr_t(0));put(ib,0x10,7u);
         check(!published(),"DX11 rejects truncated index pairs");
         put(ib,0x10,6u);put(vb,0x18,uintptr_t(0));

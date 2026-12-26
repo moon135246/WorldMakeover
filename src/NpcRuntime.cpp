@@ -2,7 +2,7 @@
 #include "AsteraFrame.h"
 #include "NpcPose.h"
 #include "MeshReady11.h"
-#include "TextureStage.h"
+#include "TextureBudget11.h"
 #include "HotReload.h"
 #include "FacePeers.h"
 #include "CostumeCover.h"
@@ -828,7 +828,7 @@ bool supportsFramePoint(const uint8_t* update) {
 void updateFrame() {
     static ULONGLONG next{};
     auto now=GetTickCount64();
-    textureStage().begin(at<Address>(gameBase,0x5123a00),now);
+    textureStage().begin(at<Address>(gameBase,0x5123a00),now,[]{return textures::allowance11(gameBase);});
     updateLoadedPeers(stageTextures);
     portrait::pruneEyes();
     if(npcVariantsChanged() || now>=next || hot::cycle().npcWake) {

@@ -28,14 +28,19 @@ inline bool stream11(Addr base,Addr model,bool vertex,Stream11& s){
     return s.resource && s.length && s.length<=maxGeometry &&
            (vertex?s.length==get<unsigned>(model,0x100):s.length%2==0);
 }
-inline bool snapshot11(Addr base,const std::string& path,Addr model,View11& v) noexcept {
+inline bool renderer11(Addr base,View11& v) noexcept {
     __try{
         auto singleton=get<Addr>(base,0x51c4480);
         if(!singleton || get<Addr>(singleton,0)!=base+0x31e2e70)return false;
         v.renderer=get<Addr>(singleton,0x78);
         if(!v.renderer || get<Addr>(v.renderer,0x1470))return false;
         auto swapCount=get<unsigned>(v.renderer,0x14a0);
-        if(!swapCount || swapCount>8 || !(v.swap=get<IDXGISwapChain*>(v.renderer,0x1488)))return false;
+        return swapCount && swapCount<=8 && (v.swap=get<IDXGISwapChain*>(v.renderer,0x1488));
+    }__except(EXCEPTION_EXECUTE_HANDLER){return false;}
+}
+inline bool snapshot11(Addr base,const std::string& path,Addr model,View11& v) noexcept {
+    __try{
+        if(!renderer11(base,v))return false;
         char name[128]{};
         if(!model || !hunter::readPath(model,name,sizeof(name)) || path!=name ||
            !(v.count=get<unsigned>(model,0xd0)) || v.count>8192 || !(v.table=get<Addr>(model,0xc8)))return false;
