@@ -1,6 +1,6 @@
 #pragma once
 #include "Makeover.h"
-#include "../third_party/world-plugin-hub/WorldPluginHub.h"
+#include "../third_party/world-plugin-hub/WorldPluginHubLanguage.h"
 #include <algorithm>
 #include <optional>
 #include <string_view>
@@ -9,6 +9,9 @@ namespace wm::hub {
 inline constexpr wchar_t PageClass[]=L"WorldMakeover.Hub.Wardrobe.v1";
 inline constexpr wchar_t PopupClass[]=L"WorldMakeoverPanel";
 inline constexpr char PluginId[]="world.makeover";
+inline constexpr wchar_t Description[]=L"为本地猎人、同场猎人和 NPC 更换整套外观或单件，搭配差分预设。";
+inline constexpr wchar_t EnglishName[]=L"World Makeover";
+inline constexpr wchar_t EnglishDescription[]=L"Customize outfits and individual armor pieces for your hunter, other hunters and NPCs with WorldDiff presets.";
 struct Keys {
     int first{},second{};
     bool operator==(const Keys&) const=default;
@@ -74,6 +77,7 @@ struct Binding {
     std::atomic<Keys> current{};
     std::atomic<bool> retiring{};
     std::atomic<bool> pageLive{};
+    std::atomic<uint32_t> language{WPH_LANG_NONE};
     // The remaining members belong only to the serial plugin worker.
     WphHandle handle{};
     ULONGLONG nextCheck{};
@@ -96,21 +100,39 @@ struct Binding {
         if(result!=lastError)log(std::string("Hub ")+what+" status="+std::to_string(result));
         lastError=result;
     }
+    // Binding delivers the initial language synchronously on the Hub UI
+    // thread. Do not follow it with a get_language() that could race a change.
+    bool localized{};
+    void localize(WphLanguageChanged notify,const WphLanguageApiV1* (*lookup)()){
+        if(!notify || localized || retiring)return;
+        const auto* api=lookup();
+        if(!api || api->size<sizeof(*api) || api->abi!=WPH_LANGUAGE_ABI_V1 ||
+           !api->bind || !api->get_language)return;
+        const WphLocalizationV1 captions{sizeof(WphLocalizationV1),WPH_LANGUAGE_ABI_V1,
+            PluginDisplayName,EnglishName,Description,EnglishDescription,notify};
+        auto result=api->bind(handle,&captions);
+        if(result==WPH_OK){
+            localized=true;
+            lastError=WPH_OK;
+            log("Hub language bound to world.makeover.");
+        }else error(result,"language");
+    }
     // Synchronous calls stay outside window callbacks and all mailbox locks.
     void poll(ULONGLONG now,bool popupVisible,WphCreatePage create,void* context,
-              const WphApiV1* (*find)()=WphFindApiV1){
+              const WphApiV1* (*find)()=WphFindApiV1,WphLanguageChanged notify=nullptr,
+              const WphLanguageApiV1* (*languages)()=WphFindLanguageApiV1){
         if(now<nextCheck)return;
         nextCheck=now+1000;
         if(retiring && !handle)return;
         if(!handle && popupVisible)return;
-        if(handle && !retiring){refreshKeys(now);return;}
+        if(handle && !retiring){refreshKeys(now);localize(notify,languages);return;}
         auto* api=find();
         if(!api || api->abi!=WPH_ABI_V1 || api->size<sizeof(*api) ||
            !api->register_plugin || !api->unregister_plugin)return;
         if(retiring){
             auto r=api->unregister_plugin(handle);
             if(r!=WPH_OK){error(r,"unregister");return;}
-            handle=0;
+            handle=0;localized=false;language=WPH_LANG_NONE;
             current.store({});proposal.reset();
             UnregisterClassW(PageClass,module);
             log("Hub page unregistered. Standalone PgUp available.");
@@ -118,13 +140,14 @@ struct Binding {
         }
         WphPluginV1 item{};
         item.size=sizeof(item);item.id=PluginId;item.name=PluginDisplayName;item.version=WMP_VERSION_W;
-        item.description=L"为本地猎人、同场猎人和 NPC 更换整套外观或单件，搭配差分预设。";
+        item.description=Description;
         item.context=context;item.create_page=create;
         WphHandle candidate{};
         auto r=api->register_plugin(&item,&candidate);
         if(r==WPH_OK && candidate){
             handle=candidate;lastError=r;refreshKeys(now,true);
             log("Hub registered: world.makeover, ABI 1, child page. PgUp suspended.");
+            localize(notify,languages);
         }else {
             error(r,"register");
             if(r!=WPH_NOT_READY && r!=WPH_BUSY)retiring=true;

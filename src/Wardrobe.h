@@ -1,4 +1,5 @@
 #pragma once
+#include "PanelLanguage.h"
 #include "HunterRoster.h"
 #include "ShapeCatalog.h"
 #include <algorithm>
@@ -19,10 +20,10 @@ struct Row {
     bool faceInstalled{},faceKeys{};
     const wchar_t* badge() const {
         if(faceInstalled){
-            if(!installed)return faceKeys?L"仅脸带键":L"仅脸部";
-            if(faceKeys)return preset?L"预设+脸键":L"脸部带键";
+            if(!installed)return faceKeys?ui::tr(L"仅脸带键",L"Face keys"):ui::tr(L"仅脸部",L"Face only");
+            if(faceKeys)return preset?ui::tr(L"预设+脸键",L"Keys + preset"):ui::tr(L"脸部带键",L"Face keys");
         }
-        return preset?L"差分预设":installed==31?L"已安装":installed?L"部分安装":L"";
+        return preset?ui::tr(L"差分预设",L"Preset"):installed==31?ui::tr(L"已安装",L"Installed"):installed?ui::tr(L"部分安装",L"Partial"):L"";
     }
     bool operator==(const Row&) const=default;
     bool allows(int i) const {
@@ -63,12 +64,13 @@ inline std::wstring fold(std::wstring s) {
     return s;
 }
 inline std::wstring shortName(const Suit& suit) {
+    if(ui::english)return ui::englishLabel(suit.name);
     std::wstring name=suit.name;
     if(name.ends_with(L"服装")) name.resize(name.size()-2);
     return name;
 }
 inline std::wstring sex(const DonorRef& d) {
-    return d && d->path.starts_with("set:m:")?L"男装":L"女装";
+    return d && d->path.starts_with("set:m:")?ui::tr(L"男装",L"Male"):ui::tr(L"女装",L"Female");
 }
 inline const Suit* forId(int part,int id) {return suitById(part,id);}
 inline Slots hunterSlots(const Rules& c,const Target& target) {
@@ -82,7 +84,7 @@ inline const wchar_t* sceneLabel(SceneKind kind) {
     return kind==SceneKind::Gathering?L"集会猎人":kind==SceneKind::Quest?L"任务区域猎人":L"同场猎人";
 }
 inline std::wstring shortId(int part,int id) {
-    if(id<0)return L"等待读取";
+    if(id<0)return ui::tr(L"等待读取",L"Waiting");
     if(auto suit=forId(part,id))return shortName(*suit);
     if(auto a=armorId(part,id))return wide(a->model);
     return L"#"+std::to_wstring(id);
@@ -175,7 +177,8 @@ struct Catalog {
             if(tab==Tab::Keys && !r.keyed && !r.faceKeys)return;
             if(tab==Tab::Installed && !r.installed && !r.faceInstalled) return;
             if(tab==Tab::Presets && !r.preset) return;
-            if(!query.empty() && fold(r.title+L" "+r.model).find(query)==std::wstring::npos) return;
+            if(!query.empty() && fold(r.title+L" "+r.model).find(query)==std::wstring::npos &&
+               fold(ui::englishLabel(r.title)).find(query)==std::wstring::npos)return;
             result.push_back(std::move(r));
         };
         if(tab==Tab::Singles && npc) {

@@ -1,4 +1,5 @@
 #pragma once
+#include "PanelLanguage.h"
 // Drawing primitives for the equipment panels. Coordinates are independent of
 // both desktop DPI and game resolution. All silhouettes are drawn locally.
 #include "PanelTheme.h"
@@ -97,6 +98,18 @@ struct Brushwork {
         fmt.SetTrimming(StringTrimmingEllipsisCharacter);
         RectF rect{b.x,b.y,b.w,b.h};
         SolidBrush brush{Color(c)};
+        // Compact Hub pages retain their hit boxes. Fit short English
+        // captions within a readable range before falling back to ellipsis.
+        if(ui::english && !wrap && size*float(s.size())*.84f>b.w){
+            RectF bounds;
+            if(g.MeasureString(s.data(),int(s.size()),&font,PointF(0,0),
+                               StringFormat::GenericTypographic(),&bounds)==Ok && bounds.Width>b.w-1){
+                float fit=std::max(size*.86f,size*(b.w-1)/std::max(1.f,bounds.Width));
+                Font compact(face,fit,bold?FontStyleBold:FontStyleRegular,UnitPixel);
+                g.DrawString(s.data(),int(s.size()),&compact,rect,&fmt,&brush);
+                return;
+            }
+        }
         g.DrawString(s.data(),int(s.size()),&font,rect,&fmt,&brush);
     }
     void heading(Box b,std::wstring_view s,float size,Ink c,Align align=Left,bool classicBold=true){
@@ -165,6 +178,32 @@ struct Brushwork {
             jewel(x,y,8,black,bronze);jewel(x,y,4,aqua);
         }
     }
+    void languageButton(float w,float h,bool hover,bool focus,bool down){
+        // Name the destination in its own script, even for a first-time user.
+        const bool compact=w<75;
+        fill({0,0,w,h},colors.page);
+        const float x=.9f,y=1.2f,bw=w-2*x,bh=h-2*y,d=std::min(bh,compact?13.f:17.f);
+        const auto ink=down?(light?white:black):hover?(light?blue:green):colors.accent;
+        GraphicsPath path;
+        path.AddArc(x,y,d,d,180.f,90.f);
+        path.AddArc(x+bw-d,y,d,d,270.f,90.f);
+        path.AddArc(x+bw-d,y+bh-d,d,d,0.f,90.f);
+        path.AddArc(x,y+bh-d,d,d,90.f,90.f);
+        path.CloseFigure();
+        SolidBrush face(Color(down?colors.accent:hover?tone(0xff24413e,0xffe2edff):colors.input));
+        g.FillPath(&face,&path);
+        Pen outline(Color(focus || hover?ink:colors.trim),focus?2.f:1.1f);
+        g.DrawPath(&outline,&path);
+        float cx=compact?12.f:19.f,cy=h*.5f+(down?1.f:0.f),r=compact?5.7f:8.f;
+        ring(cx,cy,r,ink,1.25f);
+        Pen meridian{Color(ink),1.1f};
+        g.DrawEllipse(&meridian,cx-r*.45f,cy-r,r*.9f,2*r);
+        line(cx-r,cy,cx+r,cy,ink,1.05f);
+        const float labelX=compact?20.f:30.f;
+        text({labelX,down?1.f:0.f,w-labelX-(compact?2.f:7.f),h},
+             compact?ui::tr(L"EN",L"中"):ui::tr(L"English",L"中文"),
+             compact?12.f:14.2f,ink,Center,true);
+    }
     void themeButton(float w,float h,Theme option,bool selected,bool hover,bool focus){
         Box b{0,0,w,h};
         const bool sun=option==Theme::Light;
@@ -175,7 +214,7 @@ struct Brushwork {
         border(b.inset(.55f),selected?(light?blue:aqua):hover?(light?blue:green):light?0xffbdcdec:0xff566460);
         if(focus)border(b.inset(2.1f),selected?textOn:ink,.9f);
         if(w>=55){
-            float x=w*.5f-17,y=h*.5f;
+            float x=ui::english?10.f:w*.5f-17,y=h*.5f;
             if(sun){
                 ring(x,y,3.6f,ink,1.35f);
                 for(int i=0;i<8;i++){
@@ -194,7 +233,7 @@ struct Brushwork {
             }
             b.x+=17;b.w-=17;
         }
-        text(b,sun?L"浅色":L"深色",w>=55?13.2f:12.7f,ink,Center,selected);
+        text(b,sun?ui::tr(L"浅色",L"Light"):ui::tr(L"深色",L"Dark"),w>=55?13.2f:12.7f,ink,Center,selected);
     }
     void frame(float w,float h,float title=56) {
         if(light){

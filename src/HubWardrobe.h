@@ -37,7 +37,10 @@ struct HubLayout {
         count=std::max(2,int(gh/(roomy?48.f:shortPage?37.f:41.f)));
         step=gh/count;
     }
-    float topEnd() const {return left-pad-(split?0.f:98.f);}
+    bool localSwitch{};
+    float controlsEnd() const {return left-pad-(split?0.f:98.f);}
+    Box languageBox() const {return {controlsEnd()-50,10,50,head-17};}
+    float topEnd() const {return controlsEnd()-(localSwitch?55.f:0.f);}
     float titleWidth() const {return topEnd()>=365?79.f:topEnd()>=310?48.f:pad;}
     Box themeBox(int i) const {
         float last=topEnd();
@@ -176,10 +179,13 @@ inline void hubButton(Brushwork& p,Box b,std::wstring_view text,bool over,bool o
 inline void hubSelector(Brushwork& p,const HubLayout& l) {
     if(l.titleWidth()>=79){
         auto state=p.g.Save();
-        p.g.TranslateTransform(30,l.head*.52f);
+        p.g.TranslateTransform(ui::english?18.f:30.f,l.head*.52f);
         p.g.ScaleTransform(.84f,.84f);p.emblem(0,0);p.g.Restore(state);
     }
-    if(l.titleWidth()>=48)p.heading({l.titleWidth()-31,4,35,l.head-6},L"目标",13.7f,p.colors.accent);
+    if(l.titleWidth()>=48){
+        if(ui::english)p.heading({l.titleWidth()-43,4,43,l.head-6},L"Target",11.2f,p.colors.accent);
+        else p.heading({l.titleWidth()-31,4,35,l.head-6},L"目标",13.7f,p.colors.accent);
+    }
 }
 inline void hubTarget(Brushwork& p,float w,float h,const Target& t,bool focused){
     p.fill({0,0,w,h},p.colors.input);
@@ -195,9 +201,9 @@ inline void hubList(Brushwork& p,const HubLayout& l,const View& v,const Wearing&
     magnifier(p,s.x+14,s.y+s.h*.48f);
     if(v.filtering)cross(p,{s.x+s.w-27,s.y,27,s.h},v.cursor.hit==Hit::Clear);
     if(npc)for(int i=0;i<2;i++)
-        hubButton(p,l.sexBox(i),i?L"男装":L"女装",v.cursor==Cursor{Hit::Gender,i},
+        hubButton(p,l.sexBox(i),i?ui::tr(L"男装",L"Male"):ui::tr(L"女装",L"Female"),v.cursor==Cursor{Hit::Gender,i},
                   v.male==bool(i),!single,13.5f);
-    constexpr const wchar_t* names[]={L"全部",L"已安装",L"差分预设",L"形态键",L"独立模型"};
+    const wchar_t* names[]={ui::tr(L"全部",L"All"),ui::tr(L"已安装",L"Installed"),ui::tr(L"差分预设",L"Presets"),ui::tr(L"形态键",l.tab(3,npc).w<88?L"Keys":L"Shape keys"),ui::tr(L"独立模型",L"Models")};
     for(int i=0;i<(npc?5:4);i++){
         auto b=l.tab(i,npc);
         bool on=i==int(v.tab),over=v.cursor==Cursor{Hit::Category,i};
@@ -211,9 +217,9 @@ inline void hubList(Brushwork& p,const HubLayout& l,const View& v,const Wearing&
     float y=t.y+t.h+4,h=l.gy-y;
     auto row=l.row(0);
     p.fill({l.pad,y,row.w,h},p.tone(0xff0c1518,0xffedf3ff));
-    p.text({l.pad+8,y,l.nameWidth()-10,h},single?L"独立模型":L"系列  /  整套",13,p.colors.accent);
+    p.text({l.pad+8,y,l.nameWidth()-10,h},single?ui::tr(L"独立模型",L"Models"):ui::tr(L"系列  /  整套",L"Armor set"),13,p.colors.accent);
     if(!single)for(int i=0;i<5;i++){
-        auto b=l.cell(0,i);p.text({b.x,y,b.w,h},partNames[i],13,p.colors.accent,Center);
+        auto b=l.cell(0,i);p.text({b.x,y,b.w,h},ui::part(i),13,p.colors.accent,Center);
     }
     for(int n=v.first;n<v.end();n++){
         int j=n-v.first;
@@ -223,14 +229,14 @@ inline void hubList(Brushwork& p,const HubLayout& l,const View& v,const Wearing&
         else if(n%2==0)p.fill(b.inset(1),p.tone(0xff151d20,0xfff8faff));
         if(!whole)p.line(b.x,b.y+b.h,b.x+b.w,b.y+b.h,p.tone(0xff313a39,0xffd9e2f2));
         if(!r.suit){
-            p.name({b.x+5,b.y,b.w-76,b.h},r.title,14.3f,p.colors.title);
+            p.name({b.x+5,b.y,b.w-76,b.h},ui::label(r.title),14.3f,p.colors.title);
             if(worn.on(r,-1))p.equipped(b.x+b.w-12,b.y+b.h/2);
             if(r.keyed)keyMark(p,{b.x+b.w-102,b.y+3,32,32});
-            if(r.preset)p.text({b.x+b.w-70,b.y,45,b.h},L"差分",12.5f,p.colors.accent,Right);
+            if(r.preset)p.text({b.x+b.w-70,b.y,45,b.h},ui::tr(L"差分",L"Preset"),12.5f,p.colors.accent,Right);
             continue;
         }
         float point=l.roomy?15.5f:14.2f;
-        p.name({b.x+1,b.y+1,l.nameWidth()-4,b.h*.53f},r.title,point,p.colors.title);
+        p.name({b.x+1,b.y+1,l.nameWidth()-4,b.h*.53f},ui::label(r.title),point,p.colors.title);
         p.text({b.x+7,b.y+b.h*.50f,86,b.h*.45f},r.model,12.1f,p.colors.secondary);
         p.text({b.x+92,b.y+b.h*.50f,l.nameWidth()-94,b.h*.45f},r.badge(),12.f,
             r.faceKeys || r.preset?p.colors.accent:p.colors.secondary);
@@ -248,23 +254,23 @@ inline void hubList(Brushwork& p,const HubLayout& l,const View& v,const Wearing&
     if(v.rows.empty()){
         float center=l.gy+l.gh*.5f;
         if(p.light)p.compass(l.left/2,center-38,14);else p.jewel(l.left/2,center-38,10,p.colors.page,p.colors.trim);
-        p.text({8,center-17,l.left-16,29},L"没有符合条件的外观",17,p.colors.text,Center,true);
-        p.text({8,center+15,l.left-16,25},L"更改筛选条件，或切换到「全部」",13,p.colors.secondary,Center);
+        p.text({8,center-17,l.left-16,29},ui::tr(L"没有符合条件的外观",L"No matching outfits"),17,p.colors.text,Center,true);
+        p.text({8,center+15,l.left-16,25},ui::tr(L"更改筛选条件，或切换到「全部」",L"Change the filter or select All"),13,p.colors.secondary,Center);
     }
     p.rule(l.left,l.lo);
     auto page=v.count()?std::to_wstring(v.first+1)+L" – "+std::to_wstring(v.end())+L" / "+std::to_wstring(v.count()):L"0 / 0";
-    auto message=v.message.empty()?hoverHint(v,worn):v.message;
+    auto message=v.message.empty()?hoverHint(v,worn):ui::label(v.message);
     float bottom=l.roomy?27:l.height-l.lo-7;
     p.text({l.pad+4,l.lo+1,l.left-2*l.pad-100,bottom},message,13.1f,v.message.empty()?p.colors.text:p.colors.warning);
     p.text({l.left-l.pad-107,l.lo+1,104,bottom},page,12.6f,p.colors.secondary,Right);
     if(l.roomy){
         p.equipped(l.pad+9,l.height-20);
-        p.text({l.pad+20,l.height-32,79,24},v.peers()?L"目标外观":L"已穿戴",12.6f,p.colors.secondary);
+        p.text({l.pad+20,l.height-32,79,24},v.peers()?ui::tr(L"目标外观",L"Target"):ui::tr(L"已穿戴",L"Equipped"),12.6f,p.colors.secondary);
         bool arrows=keys.owns(VK_UP) || keys.owns(VK_DOWN) || keys.owns(VK_LEFT) || keys.owns(VK_RIGHT);
         auto confirm=!keys.owns(VK_RETURN)?L"Enter":!keys.owns('F')?L"F":L"Space";
-        std::wstring guide=keys.label()+L"  开关 Hub";
-        if(arrows || l.left<401 || guide.size()>24)guide+=L"   ·   Ctrl+F  搜索";
-        else guide+=std::wstring(L"   ·   方向键选择  ")+confirm+L" 确认";
+        std::wstring guide=ui::label(keys.label())+ui::tr(L"  开关 Hub",L"  Toggle Hub");
+        if(arrows || l.left<(ui::english?455:401) || guide.size()>24)guide+=ui::tr(L"   ·   Ctrl+F  搜索",L"  ·  Ctrl+F  Search");
+        else guide+=std::wstring(ui::tr(L"   ·   方向键选择  ",L"  ·  Arrows  Select   "))+confirm+ui::tr(L" 确认",L" Apply");
         p.text({l.pad+88,l.height-32,l.left-2*l.pad-88,24},guide,12.2f,p.colors.secondary,Right);
     }
 }
@@ -285,18 +291,18 @@ inline void hubHeading(Brushwork& p,const HubLayout& l,const std::wstring& label
 }
 inline void hubCurrent(Brushwork& p,const HubLayout& l,const View& v,const Wearing& worn) {
     bool npc=v.target.npc(),here=npc && !v.state.body.empty();
-    hubHeading(p,l,v.showLink?L"联动详情":v.target.separate()?L"衣装设置":L"当前外观",L"",p.colors.secondary);
-    std::wstring stamp=npc?(v.state.preview?L"试衣":worn.editingOther?L"未穿戴":here?L"在场":L"未在场"):L"本地";
-    linkControl(p,l.linkBox(),v.showLink?L"‹  返回外观":stamp+L" · 联动 ›",v.cursor.hit==Hit::Link);
+    hubHeading(p,l,v.showLink?ui::tr(L"联动详情",L"Details"):v.target.separate()?ui::tr(L"衣装设置",L"Outfit"):ui::tr(L"当前外观",L"Current"),L"",p.colors.secondary);
+    std::wstring stamp=npc?(v.state.preview?ui::tr(L"试衣",L"Preview"):worn.editingOther?ui::tr(L"未穿戴",L"Inactive"):here?ui::tr(L"在场",L"Here"):ui::tr(L"未在场",L"Away")):ui::tr(L"本地",L"Local");
+    linkControl(p,l.linkBox(),v.showLink?ui::tr(L"‹  返回外观",L"‹  Back"):stamp+ui::tr(L" · 联动 ›",L" · Details ›"),v.cursor.hit==Hit::Link);
     if(v.showLink){linkPage(p,v,l.linkBody());return;}
     bool single=worn.base && !worn.base->suit;
     float x=l.right+l.pad,w=l.side-2*l.pad;
     if(single){
         float cx=x+w/2,cy=l.bodyY()+2.45f*l.slotH(false);
         p.emblem(cx,cy-44);
-        p.text({x,cy-20,w,33},worn.base->label,15,p.colors.title,Center);
-        p.text({x,cy+12,w,24},L"此模型无法拆分",13.6f,p.colors.secondary,Center);
-        p.text({x,cy+34,w,24},L"先选整套外观，再替换部位",13.6f,p.colors.secondary,Center);
+        p.text({x,cy-20,w,33},ui::label(worn.base->label),15,p.colors.title,Center);
+        p.text({x,cy+12,w,24},ui::tr(L"此模型无法拆分",L"This model is a single piece"),13.6f,p.colors.secondary,Center);
+        p.text({x,cy+34,w,24},ui::tr(L"先选整套外观，再替换部位",L"Equip a set to change parts"),13.6f,p.colors.secondary,Center);
     }else for(int i=0;i<5;i++){
         auto b=l.slot(i,false);auto suit=worn.series[i];auto donor=worn.sources[i];
         bool undo=suit && (!npc || worn.mixed(i));
@@ -309,54 +315,55 @@ inline void hubCurrent(Brushwork& p,const HubLayout& l,const View& v,const Weari
         float size=std::min(43.f,b.h-6);
         p.icon({b.x+6,b.y+(b.h-size)*.5f,size,size},i,false,false);
         if(!worn.editingOther && keyed(v.extensions[i]))keyMark(p,{b.x+6,b.y+(b.h-size)*.5f,size,size});
-        p.text({b.x+size+12,b.y,37,b.h},partNames[i],14,p.colors.text);
-        float label=b.x+size+49,textW=b.x+b.w-label-(undo?22:3);
+        p.text({b.x+size+12,b.y,37,b.h},ui::part(i),ui::english?12.3f:14.f,p.colors.text);
+        float label=b.x+size+(ui::english?56.f:49.f),textW=b.x+b.w-label-(undo?22:3);
         if(suit){
             std::wstring note=donor?sex(donor)+L"  ":L"";
+            if(donor && ui::english)note=donor->path.starts_with("set:m:")?L"M  ":L"F  ";
             note+=wide(suit->model);
             bool matched=npc && !worn.editingOther && v.state.applied && (v.state.matched&(1u<<i));
-            if(matched)note+=L"  差分";
+            if(matched)note+=ui::tr(L"  差分",L"  WDP");
             p.name({label-4,b.y+1,textW+4,b.h*.53f},shortName(*suit),14.8f,p.colors.title);
             p.text({label,b.y+b.h*.51f,textW+(undo?19:0),b.h*.43f},note,12,matched?p.colors.accent:p.colors.secondary);
             if(undo)p.back(b.x+b.w-12,b.y+std::max(11.f,b.h*.29f),focus?p.colors.positive:p.colors.accent);
-        }else p.text({label,b.y,textW,b.h},L"跟随游戏",14,p.colors.secondary);
+        }else p.text({label,b.y,textW,b.h},ui::tr(L"跟随游戏",L"Original"),14,p.colors.secondary);
         p.line(b.x,b.y+b.h,b.x+b.w,b.y+b.h,p.tone(0xff384646,0xffd9e3f4));
     }
     std::wstring summary,status;
     Ink accent=p.colors.accent;
     if(npc){
         if(worn.base && worn.base->suit)
-            summary=(worn.inherited?L"继承模型　":L"基础套装　")+shortName(*worn.base->suit)+L"  "+sex(worn.base);
-        else summary=single?L"独立模型":L"点系列名，先换上整套外观";
-        status=v.state.text;
-        if(status.empty())status=L"目标进场后自动应用";
+            summary=(worn.inherited?ui::tr(L"继承模型　",L"From model  "):ui::tr(L"基础套装　",L"Base set  "))+shortName(*worn.base->suit)+L"  "+sex(worn.base);
+        else summary=single?ui::tr(L"独立模型",L"Models"):ui::tr(L"点系列名，先换上整套外观",L"Choose a set to begin");
+        status=ui::label(v.state.text);
+        if(status.empty())status=ui::tr(L"目标进场后自动应用",L"Applies when this actor appears");
     }else if(auto snap=hunterViews.load();snap && v.target.current(*snap)){
         auto& h=*v.target.current(*snap);
-        summary=(snap->scene==SceneKind::Preview?L"存档预览  ":L"已就绪 ")+std::to_wstring(std::popcount(h.finished))+L" / 5 件";
-        if(h.failed){accent=p.colors.warning;status=L"资源失败，正在自动重试";}
-        else if(h.restoring)status=L"正在恢复原装";
-        else if(h.loading || h.pending)status=L"正在核对实际装配的模型";
-        else if(h.unsupported)status=L"缺少对应性别的部件，已保留原装";
+        summary=(snap->scene==SceneKind::Preview?ui::tr(L"存档预览  ",L"Preview  "):ui::tr(L"已就绪 ",L"Ready  "))+std::to_wstring(std::popcount(h.finished))+ui::tr(L" / 5 件",L" / 5");
+        if(h.failed){accent=p.colors.warning;status=ui::tr(L"资源失败，正在自动重试",L"Resource failed. Retrying…");}
+        else if(h.restoring)status=ui::tr(L"正在恢复原装",L"Restoring the original look…");
+        else if(h.loading || h.pending)status=ui::tr(L"正在核对实际装配的模型",L"Checking equipped models…");
+        else if(h.unsupported)status=ui::tr(L"缺少对应性别的部件，已保留原装",L"No matching model. Kept original.");
         else{
             status=diffSummary(v,std::popcount(h.matched));
-            if(h.expected)status+=L"  ·  隐藏核验 "+std::to_wstring(std::popcount(h.verified))+
-                L"/"+std::to_wstring(std::popcount(h.expected))+L" 件";
+            if(h.expected)status+=ui::tr(L"  ·  隐藏核验 ",L"  ·  Hidden ")+std::to_wstring(std::popcount(h.verified))+
+                L"/"+ui::partCount(std::popcount(h.expected));
         }
     }else{
-        summary=L"再次点选单件即可卸下";
-        status=hunterReady?L"仅改变外观，保留装备属性":L"当前版本的猎人装配入口未就绪";
+        summary=ui::tr(L"再次点选单件即可卸下",L"Select a part again to remove it");
+        status=hunterReady?ui::tr(L"仅改变外观，保留装备属性",L"Visual only. Stats are unchanged."):ui::tr(L"当前版本的猎人装配入口未就绪",L"Hunter equipment unavailable");
     }
     handlerSummary(v,worn,summary,status);
     float after=l.bodyY()+5*l.slotH(false);
     float gap=l.actionY()-after;
-    if(!l.split && !v.message.empty()){summary=v.message;accent=p.colors.warning;}
+    if(!l.split && !v.message.empty()){summary=ui::label(v.message);accent=p.colors.warning;}
     p.text({x,after,w,gap*.48f},summary,l.shortPage?13.1f:14.f,accent,Center);
     p.text({x,after+gap*.44f,w,gap*.54f},status,12.4f,p.colors.secondary,Center,false,gap>65);
     if(v.target.separate())paintHandlerActions(p,v,worn,l.reset(false,0),13.5f);
     else if(worn.mixed()){
-        hubButton(p,l.reset(true,0),L"还原整套",v.cursor.hit==Hit::ResetSet);
-        hubButton(p,l.reset(true,1),L"跟随游戏",v.cursor.hit==Hit::Reset);
-    }else hubButton(p,l.reset(false,0),L"恢复跟随游戏",v.cursor.hit==Hit::Reset);
+        hubButton(p,l.reset(true,0),ui::tr(L"还原整套",L"Reset set"),v.cursor.hit==Hit::ResetSet);
+        hubButton(p,l.reset(true,1),ui::tr(L"跟随游戏",L"Original"),v.cursor.hit==Hit::Reset);
+    }else hubButton(p,l.reset(false,0),ui::tr(L"恢复跟随游戏",L"Follow game"),v.cursor.hit==Hit::Reset);
 }
 
 inline void hubPeers(Brushwork& p,const HubLayout& l,const View& v){
@@ -376,25 +383,25 @@ inline void hubPeers(Brushwork& p,const HubLayout& l,const View& v){
         matching+=std::popcount(r.matched);
         verified+=std::popcount(r.verified);expected+=std::popcount(r.expected);
     }
-    std::wstring title=single?seatName(v.target.seat)+L"猎人":L"全体规则";
+    std::wstring title=single?hunterLabel(v.target.seat):ui::tr(L"全体规则",L"Group");
     std::wstring status;
-    if(left)status=L"已离场";
-    else if(!single)status=std::to_wstring(present)+L" 人在场";
-    else if(h->unreadable)status=L"等待读取";
-    else if(!fresh)status=L"更新中";
-    else status=std::to_wstring(std::popcount(h->finished))+L" / 5 件就绪";
-    hubHeading(p,l,v.showLink?L"联动详情":title,L"",p.colors.text);
+    if(left)status=ui::tr(L"已离场",L"Left");
+    else if(!single)status=std::to_wstring(present)+ui::tr(L" 人在场",L" present");
+    else if(h->unreadable)status=ui::tr(L"等待读取",L"Waiting");
+    else if(!fresh)status=ui::tr(L"更新中",L"Updating");
+    else status=std::to_wstring(std::popcount(h->finished))+ui::tr(L" / 5 件就绪",L" / 5 ready");
+    hubHeading(p,l,v.showLink?ui::tr(L"联动详情",L"Details"):title,L"",p.colors.text);
     if(!single)faceButton(p,l.linkBox(),v);
     if(single){
-        linkControl(p,l.linkBox(),v.showLink?L"‹  返回外观":(fresh?std::to_wstring(std::popcount(h->finished))+L"/5":status)+L" · 联动 ›",v.cursor.hit==Hit::Link);
+        linkControl(p,l.linkBox(),v.showLink?ui::tr(L"‹  返回外观",L"‹  Back"):(fresh?std::to_wstring(std::popcount(h->finished))+L"/5":status)+ui::tr(L" · 联动 ›",L" · Details ›"),v.cursor.hit==Hit::Link);
         if(v.showLink){linkPage(p,v,l.linkBody());return;}
     }
     auto modes=[&](int i,int value){
-        constexpr const wchar_t* normalLabels[]={L"继承全体",L"保持原装",L"跟随本机"};
-        constexpr const wchar_t* tinyLabels[]={L"继承",L"原装",L"跟随"};
+        const wchar_t* normalLabels[]={ui::tr(L"继承全体",L"Inherit"),ui::tr(L"保持原装",L"Original"),ui::tr(L"跟随本机",L"Match me")};
+        const wchar_t* tinyLabels[]={ui::tr(L"继承",L"Inherit"),ui::tr(L"原装",L"Original"),ui::tr(L"跟随",L"Match")};
         for(int a=single?0:1;a<3;a++){
             auto b=l.mode(i,a,single);
-            hubButton(p,b,b.w>=57?normalLabels[a]:tinyLabels[a],v.cursor==Cursor{modeHit(a),i},
+            hubButton(p,b,b.w>=(ui::english?73.f:57.f)?normalLabels[a]:tinyLabels[a],v.cursor==Cursor{modeHit(a),i},
                       value==modeValue(a),canEdit,b.h>25?13.2f:12.2f);
         }
     };
@@ -415,9 +422,9 @@ inline void hubPeers(Brushwork& p,const HubLayout& l,const View& v){
             p.fade(infoBox,p.tone(0xff293e38,0xffe2ecff),p.tone(0xff182528,white),true);
             p.fill({x,b.y+2,2,lineH-3},p.tone(0xff79b894,blue));
         }
-        auto label=left?L"—":dest>=0?shortId(i,dest):role==copyLocal?L"等待本机":L"原装";
-        std::wstring signal=left?L"已离场":single?(fresh?progress(*h,bit):L"更新中"):
-                            role==copyLocal?L"跟随":role==-1?L"原装":L"指定";
+        auto label=left?L"—":dest>=0?shortId(i,dest):role==copyLocal?ui::tr(L"等待本机",L"Waiting for me"):ui::tr(L"原装",L"Original");
+        std::wstring signal=left?ui::tr(L"已离场",L"Left"):single?(fresh?progress(*h,bit):ui::tr(L"更新中",L"Updating")):
+                            role==copyLocal?ui::tr(L"跟随",L"Match"):role==-1?ui::tr(L"原装",L"Original"):ui::tr(L"指定",L"Custom");
         bool failed=h && ((h->failed|h->unsupported)&bit);
         bool sub=l.peerSubline();
         bool mini=l.inlineMode() && infoW<178;
@@ -426,19 +433,20 @@ inline void hubPeers(Brushwork& p,const HubLayout& l,const View& v){
         if(!mini)p.icon({x+4,b.y+(lineH-glyph)*.5f,glyph,glyph},i,false,false);
         if(!mini && keyed(v.extensions[i]))keyMark(p,{x+4,b.y+(lineH-glyph)*.5f,glyph,glyph});
         float titleH=sub?lineH*.54f:lineH;
-        p.text({x+lead,b.y,32,titleH},partNames[i],13.3f,p.colors.text);
-        p.name({x+lead+30,b.y,infoW-lead-32-(mini?0:55),titleH},label,13.6f,left?p.colors.hint:p.colors.title);
+        float space=ui::english?41.f:30.f;
+        p.text({x+lead,b.y,space,titleH},ui::part(i),ui::english?12.2f:13.3f,p.colors.text);
+        p.name({x+lead+space,b.y,infoW-lead-space-(mini?2:61),titleH},label,13.6f,left?p.colors.hint:p.colors.title);
         if(!mini)p.text({x+infoW-61,b.y,58,titleH},signal,12.1f,failed?p.colors.warning:
                        fresh && (h->finished&bit)?p.colors.positive:p.colors.secondary,Right);
         std::wstring origin,proof;
         if(single && h){
-            origin=direct[i]==inheritPeer?L"全体":L"个人";
-            origin+=L" · 原 "+shortId(i,h->original[i]);
+            origin=direct[i]==inheritPeer?ui::tr(L"全体",L"Group"):ui::tr(L"个人",L"Personal");
+            origin+=ui::tr(L" · 原 ",L" · Original ")+shortId(i,h->original[i]);
             if(h->original[i]>=0)origin+=L" "+std::to_wstring(h->original[i]);
             if(fresh)proof=evidence(*h,i);
         }else if(!single){
-            origin=role==copyLocal?L"按目标性别跟随":dest>=0?
-                L"指定编号 "+std::to_wstring(dest):L"使用各自的游戏原装";
+            origin=role==copyLocal?ui::tr(L"按目标性别跟随",L"Match each hunter’s model"):dest>=0?
+                ui::tr(L"指定编号 ",L"Armor ID ")+std::to_wstring(dest):ui::tr(L"使用各自的游戏原装",L"Use each hunter’s original look");
             if(dest>=0 && role!=copyLocal)if(auto a=armorId(i,dest))proof=wide(a->model);
         }
         if(sub){
@@ -454,28 +462,28 @@ inline void hubPeers(Brushwork& p,const HubLayout& l,const View& v){
     }
     float bottom=l.bodyY()+5*l.slotH(true);
     auto base=l.mode(-1,single?0:1,single);
-    if(l.roomy)p.text({x,bottom,w,30},L"整套操作",14,p.colors.accent,Center,true);
-    else p.text({x,base.y,base.x-x,base.h},L"整套",12.7f,p.colors.accent);
+    if(l.roomy)p.text({x,bottom,w,30},ui::tr(L"整套操作",L"Entire set"),14,p.colors.accent,Center,true);
+    else p.text({x,base.y,base.x-x,base.h},ui::tr(L"整套",L"Set"),12.7f,p.colors.accent);
     int uniform=direct[0];for(int id:direct)if(id!=direct[0])uniform=-99;
     modes(-1,left?-99:uniform);
     std::wstring info,wdp;
-    if(!hunterReady)info=L"猎人装配入口未就绪";
-    else if(left)info=L"个人规则已清除，请重新选择猎人";
+    if(!hunterReady)info=ui::tr(L"猎人装配入口未就绪",L"Equipment unavailable");
+    else if(left)info=ui::tr(L"个人规则已清除，请重新选择猎人",L"Override cleared. Reselect a hunter.");
     else if(single){
         matching=std::popcount(h->matched);verified=std::popcount(h->verified);expected=std::popcount(h->expected);
-        if(h->unreadable)info=L"正在核对同场身份，已暂停装配";
-        else if(h->failed)info=L"资源未就绪，将自动重试";
-        else if(h->unsupported)info=L"当前性别没有可用的对应部件";
-        else if(h->restoring)info=L"等待原装模型完成装配";
-        else if(h->waiting)info=L"等待本机外观或原装数据";
-        else info=L"仅本次出场  ·  个人规则优先";
-    }else info=present?std::to_wstring(finished)+L" 人已就绪   ·   "+std::to_wstring(exceptions)+L" 人有个人设置":L"暂无同场猎人，规则已保留";
+        if(h->unreadable)info=ui::tr(L"正在核对同场身份，已暂停装配",L"Confirming hunter identity…");
+        else if(h->failed)info=ui::tr(L"资源未就绪，将自动重试",L"Resources unavailable. Retrying…");
+        else if(h->unsupported)info=ui::tr(L"当前性别没有可用的对应部件",L"No part for this model type");
+        else if(h->restoring)info=ui::tr(L"等待原装模型完成装配",L"Waiting for original models…");
+        else if(h->waiting)info=ui::tr(L"等待本机外观或原装数据",L"Waiting for outfit data…");
+        else info=ui::tr(L"仅本次出场  ·  个人规则优先",L"This visit · Personal rules first");
+    }else info=present?std::to_wstring(finished)+ui::tr(L" 人已就绪   ·   ",L" ready  ·  ")+std::to_wstring(exceptions)+ui::tr(L" 人有个人设置",L" custom"):ui::tr(L"暂无同场猎人，规则已保留",L"No other hunters. Settings retained.");
     if(!left && (!single || (fresh && !h->unreadable))){
-        wdp=single?diffSummary(v,matching):matching?L"预设匹配 "+std::to_wstring(matching)+L" 件":L"暂无已核验的预设匹配";
-        if(expected)wdp+=L"  ·  隐藏核验 "+std::to_wstring(verified)+L"/"+std::to_wstring(expected)+L" 件";
+        wdp=single?diffSummary(v,matching):matching?ui::tr(L"预设匹配 ",L"Matched ")+ui::partCount(matching):ui::tr(L"暂无已核验的预设匹配",L"No verified preset matches");
+        if(expected)wdp+=ui::tr(L"  ·  隐藏核验 ",L"  ·  Hidden ")+std::to_wstring(verified)+L"/"+ui::partCount(expected);
     }
     if(!detail.empty()){info=detail;wdp=tag;}
-    if(!l.split && !v.message.empty()){info=v.message;wdp.clear();}
+    if(!l.split && !v.message.empty()){info=ui::label(v.message);wdp.clear();}
     float y=base.y+base.h+5;
     float remaining=l.height-y-7;
     if(remaining<35){
@@ -494,7 +502,7 @@ inline void paintPage(Brushwork& p,const HubLayout& l,const View& v,const Wearin
         auto state=p.g.Save();p.g.TranslateTransform(l.right,0);
         p.frame(l.side,l.height,l.head);
         p.g.Restore(state);
-    }else hubButton(p,l.changePane(),l.details?L"‹  选择套装":v.peers()?L"猎人规则  ›":L"当前外观  ›",
+    }else hubButton(p,l.changePane(),l.details?ui::tr(L"‹  选择套装",L"‹  Sets"):v.peers()?ui::tr(L"猎人规则  ›",L"Hunters  ›"):ui::tr(L"当前外观  ›",L"Outfit  ›"),
                     v.cursor.hit==Hit::Switch,true,true,13.4f);
     if(p.light && l.detail() && !v.peers() && !worn.base && !worn.series[0] && !worn.series[1]){
         auto state=p.g.Save();

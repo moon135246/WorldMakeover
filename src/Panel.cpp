@@ -6,7 +6,8 @@
 namespace wm {
 namespace {
 using namespace wardrobe;
-constexpr int TargetId=101,FilterId=106,LightId=107,DarkId=108,CostumeId=109;
+constexpr int TargetId=101,FilterId=106,LightId=107,DarkId=108,CostumeId=109,LanguageId=110;
+constexpr UINT LanguageChanged=WM_APP+82;
 constexpr wchar_t family[]=L"Microsoft YaHei UI";
 HWND game{};
 
@@ -16,7 +17,9 @@ struct Surface {
     PanelService& service;
     const bool embedded;
     Surface(PanelService& owner,bool isChild):service(owner),embedded(isChild){}
-    HWND panel{},combo{},filter{},themes[2]{},costumes{};
+    HWND panel{},combo{},filter{},themes[2]{},costumes{},language{};
+    bool english{},managed{};
+    uint64_t languageFailure{};
     int selectedCostume{-1};
     Theme theme{Theme::Light};
     int hotTheme{-1};
@@ -46,6 +49,49 @@ struct Surface {
     }
     void setCursor(Cursor c) {
         if(c!=v.cursor) {v.cursor=c;repaint();}
+    }
+    void syncLanguage(bool initial=false){
+        uint32_t code=embedded?service.hub.language.load():uint32_t(WPH_LANG_NONE);
+        bool fromHub=code==WPH_LANG_ZH || code==WPH_LANG_EN;
+        bool en=fromHub?code==WPH_LANG_EN:service.localEnglish.get();
+        if(!initial && english==en && managed==fromHub)return;
+        managed=fromHub;english=en;
+        ui::PaintLanguage paintLanguage(en);
+        layout.localSwitch=embedded && !managed;
+        if(managed && GetFocus()==language)SetFocus(panel);
+        ShowWindow(language,managed?SW_HIDE:SW_SHOWNA);
+        SetWindowTextW(language,ui::tr(L"English",L"中文"));
+        SetWindowTextW(themes[0],ui::tr(L"浅色",L"Light"));
+        SetWindowTextW(themes[1],ui::tr(L"深色",L"Dark"));
+        SetWindowTextW(panel,ui::tr(PluginDisplayName,hub::EnglishName));
+        // Refresh the real strings too (type-to-select, screen readers).
+        // No selection commands, rule edits or catalog rescans on a language change.
+        auto relabel=[&](HWND w,auto& items,auto title){
+            auto selected=SendMessageW(w,CB_GETCURSEL,0,0);
+            auto top=SendMessageW(w,CB_GETTOPINDEX,0,0);
+            if(SendMessageW(w,CB_GETDROPPEDSTATE,0,0))SendMessageW(w,CB_SHOWDROPDOWN,FALSE,0);
+            SendMessageW(w,CB_RESETCONTENT,0,0);
+            for(const auto& item:items){
+                auto name=ui::label(title(item));
+                if(SendMessageW(w,CB_ADDSTRING,0,LPARAM(name.c_str()))<0)throw std::bad_alloc();
+            }
+            SendMessageW(w,CB_SETCURSEL,selected,0);
+            if(top>=0)SendMessageW(w,CB_SETTOPINDEX,top,0);
+        };
+        bool previous=loading;loading=true;
+        if(!initial)relabel(combo,roles,[](auto& role){return role.label;});
+        relabel(costumes,handlerCostumes,[](auto& item){return item.title;});
+        loading=previous;
+        if(initial)return;
+        layoutFields();
+        RedrawWindow(panel,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);
+    }
+    void changeLanguage(){
+        if(service.stopping || managed || (embedded && service.hub.language.load()!=WPH_LANG_NONE))return;
+        if(!service.localEnglish.select(!english))return;
+        if(service.wake)SetEvent(service.wake);
+        if(v.message==L"语言未保存，请重试")v.message.clear();
+        syncLanguage();
     }
     void syncTheme(){
         theme=service.theme.get();
@@ -89,6 +135,9 @@ struct Surface {
         }
     }
     void refreshStatus() {
+        if(auto f=service.localEnglish.failed();!managed && f && f!=languageFailure){
+            languageFailure=f;notice(L"语言未保存，请重试");
+        }
         if(auto f=service.theme.failed();f && f!=notedFailure){
             notedFailure=f;
             notice(L"主题未保存，请重选后重试");
@@ -215,7 +264,8 @@ struct Surface {
             int index=0;
             for(int i=0;i<int(roles.size());i++){
                 if(roles[i].key==v.target.key)index=i;
-                SendMessageW(combo,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(roles[i].label.c_str()));
+                auto label=english?ui::englishLabel(roles[i].label):roles[i].label;
+                SendMessageW(combo,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(label.c_str()));
             }
             SendMessageW(combo,CB_SETCURSEL,index,0);
             SendMessageW(combo,WM_SETREDRAW,TRUE,0);
@@ -339,6 +389,7 @@ struct Surface {
     }
 
     void paint(HDC dc) {
+        ui::PaintLanguage paintLanguage(english);
         auto cfg=rules.load();if(!cfg)return;
         Wearing worn(v.target,v.state,*cfg);
         if(embedded){
@@ -365,6 +416,10 @@ struct Surface {
         for(int i=0;i<2;i++){
             auto cell=embedded?layout.themeBox(i):popupTheme(i);
             MoveWindow(themes[i],px(cell.x),px(cell.y),px(cell.w),px(cell.h),TRUE);
+        }
+        if(!managed){
+            auto cell=embedded?layout.languageBox():popupLanguage;
+            MoveWindow(language,px(cell.x),px(cell.y),px(cell.w),px(cell.h),TRUE);
         }
         positionFilter();
         inLayout=false;
@@ -433,6 +488,11 @@ struct Surface {
             bool reverse=(GetKeyState(VK_SHIFT)&0x8000)!=0;
             bool list=!embedded || layout.list();
             HWND selected=themes[theme==Theme::Classic?1:0];
+            if(!managed){
+                if(!reverse && from==combo){SetFocus(language);return true;}
+                if(reverse && from==selected){SetFocus(language);return true;}
+                if(from==language){SetFocus(reverse?combo:selected);return true;}
+            }
             if(list && v.target.separate()){
                 if(from==costumes){SetFocus(reverse?selected:filter);return true;}
                 if((reverse && from==filter) || (!reverse && from==selected)){SetFocus(costumes);return true;}
@@ -444,6 +504,10 @@ struct Surface {
         if(key=='F' && ctrl){
             switchPane(false);
             SetFocus(filter);SendMessageW(filter,EM_SETSEL,0,-1);return true;
+        }
+        if(from==language && !ctrl && (key==VK_RETURN || key==VK_SPACE)){
+            if(!(flags&(1UL<<30)))changeLanguage();
+            return true;
         }
         if(from==themes[0] || from==themes[1]){
             if(!ctrl && (key==VK_LEFT || key==VK_RIGHT || key==VK_UP || key==VK_DOWN)){
@@ -482,21 +546,27 @@ struct Surface {
             }else{
                 Box b{0,0,rc.right/scale,rc.bottom/scale};
                 p.fill(b.inset(-1),p.colors.input);
-                p.text(b,embedded && b.w<134?L"搜索套装 / pl":L"搜索套装名或 pl 编号",embedded?13.4f:16.f,p.colors.hint);
+                p.text(b,embedded && b.w<156?ui::tr(L"搜索套装 / pl",L"Search / pl"):ui::tr(L"搜索套装名或 pl 编号",L"Search by set or pl ID"),embedded?13.4f:16.f,p.colors.hint);
             }
         });
     }
     LRESULT fieldEvent(HWND w,UINT m,WPARAM wp,LPARAM lp,UINT_PTR id){
+        ui::PaintLanguage paintLanguage(english);
         bool target=id==TargetId || id==CostumeId;
-        bool button=id==LightId || id==DarkId;
+        bool button=id==LightId || id==DarkId || id==LanguageId;
         if(button){
-            int i=id==LightId?0:1;
+            int i=id==LightId?0:id==DarkId?1:2;
             if(m==WM_ERASEBKGND)return 1;
             if(m==WM_PAINT || m==WM_PRINTCLIENT){
                 RECT rc{};GetClientRect(w,&rc);
                 PAINTSTRUCT ps{};
                 HDC dc=m==WM_PAINT?BeginPaint(w,&ps):reinterpret_cast<HDC>(wp);
                 buffered(dc,0,rc.right,rc.bottom,[&](auto& p){
+                    if(id==LanguageId){
+                        p.languageButton(rc.right/scale,rc.bottom/scale,hotTheme==i,GetFocus()==w,
+                                         (SendMessageW(w,BM_GETSTATE,0,0)&BST_PUSHED)!=0);
+                        return;
+                    }
                     auto option=i?Theme::Classic:Theme::Light;
                     p.themeButton(rc.right/scale,rc.bottom/scale,option,theme==option,hotTheme==i,GetFocus()==w);
                 });
@@ -508,7 +578,7 @@ struct Surface {
                 if(TrackMouseEvent(&leave)){hotTheme=i;InvalidateRect(w,nullptr,FALSE);}
             }
             if(m==WM_MOUSELEAVE && hotTheme==i){hotTheme=-1;InvalidateRect(w,nullptr,FALSE);}
-            if(m==WM_GETDLGCODE)return DLGC_RADIOBUTTON|DLGC_WANTARROWS|DLGC_WANTTAB|DLGC_WANTMESSAGE;
+            if(m==WM_GETDLGCODE)return (id==LanguageId?DLGC_BUTTON:DLGC_RADIOBUTTON)|DLGC_WANTARROWS|DLGC_WANTTAB|DLGC_WANTMESSAGE;
             if((m==WM_KEYUP || m==WM_CHAR) && (wp==VK_SPACE || wp==VK_RETURN))return 0;
             if(m==WM_SETFOCUS || m==WM_KILLFOCUS || m==BM_SETSTATE || m==BM_SETCHECK){
                 auto result=DefSubclassProc(w,m,wp,lp);
@@ -543,6 +613,7 @@ struct Surface {
         catch(...){self->fail();return 0;}
     }
     void drawItem(const DRAWITEMSTRUCT& item) {
+        ui::PaintLanguage paintLanguage(english);
         bool dress=item.CtlID==CostumeId;
         if(dress?item.itemID>=handlerCount:item.CtlID!=TargetId || item.itemID>=roles.size())return;
         RECT r=item.rcItem;
@@ -557,17 +628,17 @@ struct Surface {
             bool own=cfg && cfg->handlerOutfits.contains(path),current=v.state.body==path;
             auto ink=selected?p.tone(p.colors.positive,white):p.colors.text;
             p.fill({0,0,w,h},selected?p.tone(0xff324e37,blue):p.colors.input);
-            p.text({10,0,w-92,h},entry.label,embedded?13.6f:16.f,ink);
-            std::wstring note=current?L"当前  ":L"";
-            if(own)note+=cfg->handlerOutfits.at(path).base=="-"?L"原装":L"单设";
+            p.text({10,0,w-92,h},ui::label(entry.label),embedded?13.6f:16.f,ink);
+            std::wstring note=current?ui::tr(L"当前  ",L"Now  "):L"";
+            if(own)note+=cfg->handlerOutfits.at(path).base=="-"?ui::tr(L"原装",L"Stock"):ui::tr(L"单设",L"Set");
             p.text({w-85,0,75,h},note,embedded?12.2f:14.f,selected?ink:p.colors.accent,Right);
             return;
         }
         if(edit && embedded) {hubTarget(p,w,h,entry,GetFocus()==item.hwndItem);return;}
         if(edit) {paintTarget(p,w,h,entry,GetFocus()==item.hwndItem);return;}
         p.fill({0,0,w,h},selected?p.tone(0xff324e37,blue):p.colors.input);
-        p.text({12,0,w-72,h},entry.label,embedded?14.2f:16.5f,selected?p.tone(p.colors.positive,white):p.colors.text);
-        if(entry.live) p.text({w-62,0,47,h},L"在场",embedded?12.6f:14.f,selected && p.light?white:p.colors.accent,Right);
+        p.text({12,0,w-72,h},ui::label(entry.label),embedded?14.2f:16.5f,selected?p.tone(p.colors.positive,white):p.colors.text);
+        if(entry.live) p.text({w-62,0,47,h},ui::tr(L"在场",L"Here"),embedded?12.6f:14.f,selected && p.light?white:p.colors.accent,Right);
     }
 
     bool createControls(){
@@ -583,16 +654,15 @@ struct Surface {
         costumes=child(CostumeId,L"COMBOBOX",CBS_DROPDOWNLIST|CBS_OWNERDRAWFIXED|CBS_HASSTRINGS|WS_VSCROLL);
         if(!costumes)return false;
         ShowWindow(costumes,SW_HIDE);
-        for(const auto& outfit:handlerCostumes)
-            if(SendMessageW(costumes,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(outfit.title))<0)return false;
+        language=child(LanguageId,L"BUTTON",BS_PUSHBUTTON|BS_NOTIFY);
+        if(!language)return false;
         filter=child(FilterId,L"EDIT",ES_AUTOHSCROLL);
         for(int i=0;i<2;i++){
             themes[i]=child(i?DarkId:LightId,L"BUTTON",BS_RADIOBUTTON|BS_PUSHLIKE|BS_NOTIFY);
             if(!themes[i])return false;
-            SetWindowTextW(themes[i],i?L"深色":L"浅色");
         }
         if(!combo || !filter)return false;
-        syncTheme();
+        syncLanguage(true);syncTheme();
         auto state=service.resume();
         v={};v.target=state.target;v.male=state.male;v.tab=state.tab;v.first=state.first;
         details=state.details;query=std::move(state.query);
@@ -633,6 +703,7 @@ struct Surface {
         if(normal){DeleteObject(normal);normal=nullptr;}
         if(fieldBrush){DeleteObject(fieldBrush);fieldBrush=nullptr;}
         combo=nullptr;costumes=nullptr;selectedCostume=-1;filter=nullptr;panel=nullptr;
+        language=nullptr;languageFailure=0;managed=english=false;
         themes[0]=themes[1]=nullptr;hotTheme=-1;notedFailure=0;
         response.reset();data.reset();lastSeen.reset();appearance.reset();
         roles.clear();v={};layout={};wheel=0;scale=1;client={};
@@ -670,7 +741,8 @@ struct Surface {
                 else if(!shown)activate();
             }
             break;
-        case WM_TIMER:if(wp==1)tick();return 0;
+        case LanguageChanged:if(loaded)syncLanguage();return 0;
+        case WM_TIMER:if(wp==1){if(loaded && embedded)syncLanguage();tick();}return 0;
         case WM_CLOSE:hide();return 0;
         case WM_GETDLGCODE:
             return DLGC_WANTARROWS|DLGC_WANTCHARS|DLGC_WANTTAB|DLGC_WANTMESSAGE;
@@ -681,6 +753,7 @@ struct Surface {
         case WM_COMMAND: {
             int id=LOWORD(wp),event=HIWORD(wp);
             if(loading || !loaded) return 0;
+            if(id==LanguageId && event==BN_CLICKED && HWND(lp)==language)changeLanguage();
             if((id==LightId || id==DarkId) && event==BN_CLICKED && HWND(lp)==themes[id-LightId])
                 changeTheme(id-LightId);
             if(id==CostumeId && event==CBN_SELCHANGE && v.target.separate()){
@@ -767,6 +840,13 @@ struct Surface {
     }
 };
 
+void WINAPI hostLanguageChanged(WphHandle,uint32_t code,HWND page,void* context) noexcept {
+    if(!context || (code!=WPH_LANG_ZH && code!=WPH_LANG_EN))return;
+    auto& surface=*static_cast<Surface*>(context);
+    if(!surface.embedded || surface.service.hub.retiring)return;
+    surface.service.hub.language=code;
+    if(page && surface.panel==page)PostMessageW(page,LanguageChanged,0,0);
+}
 HWND WINAPI createPage(HWND parent,void* context) noexcept {
     if(!parent || !context || !IsWindow(parent) ||
        GetWindowThreadProcessId(parent,nullptr)!=GetCurrentThreadId())return nullptr;
@@ -817,7 +897,7 @@ struct Panels {
         // Finish a standalone edit before handing off to a late Hub. Never
         // synchronously call the host while holding any plugin lock.
         if(popup.panel && !popup.shown)DestroyWindow(popup.panel);
-        service.hub.poll(now,popup.shown,createPage,&hosted);
+        service.hub.poll(now,popup.shown,createPage,&hosted,WphFindApiV1,hostLanguageChanged);
         if(!announced && !service.hub.active()){
             log("Standalone panel ready (PgUp). Waiting for optional Hub.");announced=true;
         }

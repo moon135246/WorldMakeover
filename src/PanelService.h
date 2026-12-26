@@ -43,6 +43,7 @@ struct Reply {
 struct PanelService {
     hub::Binding hub;
     ThemePreference theme;
+    LanguagePreference localEnglish;
     ShapeCache shapeCache;
     LinkService link;
     HANDLE wake=CreateEventW(nullptr,FALSE,FALSE,nullptr);
@@ -154,7 +155,7 @@ struct PanelService {
         return r;
     }
     void drain(){
-        theme.flush();
+        theme.flush();localEnglish.flush();
         std::deque<Request> queue;
         {std::lock_guard lock(workLock);queue.swap(incoming);}
         for(auto& command:queue){

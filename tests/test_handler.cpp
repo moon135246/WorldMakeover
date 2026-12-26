@@ -186,13 +186,19 @@ void render(fs::path dest){
     for(int j=0;j<v.pageSize;j++){
        auto b=sourceRow(j);require(v.hit(b.x+2,b.y+v.extra()+1,900)==Cursor{Hit::Source,j,-1},"popup");
     }
+    for(auto skin:{Theme::Light,Theme::Classic})for(bool en:{false,true}){
+    ui::PaintLanguage locale(en);
     Bitmap bm(920,828,PixelFormat32bppARGB);
-    {Graphics g(&bm);Brushwork p(g,Theme::Light);Wearing wearing(v.target,v.state,ruleset);
+    {Graphics g(&bm);Brushwork p(g,skin);Wearing wearing(v.target,v.state,ruleset);
      g.Clear(Color(0xffe2e7f0));paintLeft(p,v,wearing);auto state=g.Save();g.TranslateTransform(572,0);paintRight(p,v,wearing);g.Restore(state);
-     for(int i=0;i<2;i++){auto b=popupTheme(i);state=g.Save();g.TranslateTransform(b.x,b.y);p.themeButton(b.w,b.h,i?Theme::Classic:Theme::Light,!i,false,false);g.Restore(state);}
+     for(int i=0;i<2;i++){auto b=popupTheme(i);state=g.Save();g.TranslateTransform(b.x,b.y);p.themeButton(b.w,b.h,i?Theme::Classic:Theme::Light,(i!=0)==(skin==Theme::Classic),false,false);g.Restore(state);}
+     state=g.Save();g.TranslateTransform(popupLanguage.x,popupLanguage.y);
+     p.languageButton(popupLanguage.w,popupLanguage.h,false,false,false);g.Restore(state);
+     p.text({56,116+v.extra(),248,37},ui::tr(L"搜索套装名或 pl 编号",L"Search by set or pl ID"),16,p.colors.hint);
      for(int i=0;i<2;i++){auto b=i?popupBar().choices():popupSelector();state=g.Save();g.TranslateTransform(b.x,b.y);paintTarget(p,b.w,b.h,i?Target{"",handlerCostumes[16].title}:all,false);g.Restore(state);}
     }
-    savePng(bm,dest/L"独立面板.png");
+    savePng(bm,dest/((en?std::wstring(L"en-"):L"")+(skin==Theme::Light?L"独立面板.png":L"独立深色.png")));
+    }
     pass("63 responsive layouts, all actions, popup rows and eight GDI+ previews");
 }
 }

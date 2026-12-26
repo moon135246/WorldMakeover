@@ -81,7 +81,7 @@ void shotStyle(const fs::path& out,const Contents& data,View v,int w,int h,int d
         }
         if(l.list()){
             auto f=l.searchBox(v.target.npc());
-            p.text({f.x+29,f.y,f.w-58,f.h},f.w-58<134?L"搜索套装 / pl":L"搜索套装名或 pl 编号",13.4f,p.colors.hint);
+            p.text({f.x+29,f.y,f.w-58,f.h},f.w-58<156?ui::tr(L"搜索套装 / pl",L"Search / pl"):ui::tr(L"搜索套装名或 pl 编号",L"Search by set or pl ID"),13.4f,p.colors.hint);
         }
     }
     savePng(bm,out);
@@ -90,6 +90,10 @@ void shot(const fs::path& out,const Contents& data,View v,int w,int h,int dpi,bo
     auto dark=out.parent_path()/L"深色";fs::create_directories(dark);
     shotStyle(out,data,v,w,h,dpi,right,Theme::Light);
     shotStyle(dark/out.filename(),data,v,w,h,dpi,right,Theme::Classic);
+    ui::PaintLanguage en(true);
+    auto dir=out.parent_path()/"en";
+    fs::create_directories(dir);
+    shotStyle(dir/out.filename(),data,v,w,h,dpi,right,Theme::Light);
 }
 void verifyLayouts(const Contents& data){
     size_t probes=0,pages=0;

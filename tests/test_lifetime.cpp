@@ -76,6 +76,7 @@ std::pair<DWORD,DWORD> settledGuiCounts(){
     }
     throw std::runtime_error("GUI resource counts did not settle");
 }
+#include "test_language.inl"
 #include "test_hot_catalog.inl"
 void checkLifecycle(){
     HWND parent=CreateWindowExW(0,L"STATIC",L"WMP hidden test",WS_POPUP,0,0,1,1,nullptr,nullptr,module,nullptr);
@@ -168,6 +169,7 @@ int wmain(int argc,wchar_t** argv)try{
     Gdiplus::GdiplusStartupInput input;ULONG_PTR token{};
     require(Gdiplus::GdiplusStartup(&token,&input,nullptr)==Gdiplus::Ok,"GDI+");
     setup(fs::path(argv[1])/L"lifetime");checkPreference();checkLifecycle();
+    setup(fs::path(argv[1])/L"language");languageTest::names();languageTest::check();
     Gdiplus::GdiplusShutdown(token);
     pass("hidden native page stress and fault tests");return 0;
 }catch(const std::exception& e){std::cerr<<"FAIL "<<e.what()<<" "<<GetLastError()<<std::endl;return 1;}
