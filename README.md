@@ -2,7 +2,9 @@
 
 **World Makeover** 可以给本地猎人、同场猎人和 NPC 更换整套外观，也可以分别搭配头、身、腕、腰、脚。比如让月辰酒场接待员穿【冰狼】，只把腰换成【浴场】，旁边的斗技场接待员仍穿原装。
 
-**[下载 1.1.5 安装包](https://github.com/moon135246/WorldMakeover/releases/download/v1.1.5/WorldMakeover-v1.1.5.zip)** · [发布说明](https://github.com/moon135246/WorldMakeover/releases/tag/v1.1.5) · [SHA-256](https://github.com/moon135246/WorldMakeover/releases/download/v1.1.5/SHA256SUMS-v1.1.5.txt) · [完整使用说明](发布/使用说明.md) · [更新日志](CHANGELOG.md)
+**[下载 1.1.6 安装包](https://github.com/moon135246/WorldMakeover/releases/download/v1.1.6/WorldMakeover-v1.1.6.zip)** · [发布说明](https://github.com/moon135246/WorldMakeover/releases/tag/v1.1.6) · [SHA-256](https://github.com/moon135246/WorldMakeover/releases/download/v1.1.6/SHA256SUMS-v1.1.6.txt) · [完整使用说明](发布/使用说明.md) · [更新日志](CHANGELOG.md)
+
+**English UI** · Press **PgUp** and select **English** beside the globe. If World Plugin Hub manages the language, switch to English in the Hub instead.
 
 仅改变你在本机看到的外观。装备属性、幻化库存和其他玩家的画面保持原样，队友无需安装。支持 Windows x64，开发与验证环境为 Steam《怪物猎人：世界／冰原》15.23.00（421810）、Stracker's Loader、DX12。
 
@@ -14,9 +16,9 @@
 
 ### 1. 安装和打开
 
-1. 安装适用于当前游戏版本的 Stracker's Loader。
-2. 退出游戏，在 [Releases](https://github.com/moon135246/WorldMakeover/releases/latest) 下载 `WorldMakeover-v1.1.5.zip`。GitHub 自动提供的 `Source code` 只用于编译。
-3. 解压，把里面的 `nativePC` 合并到 `MonsterHunterWorld.exe` 所在目录。确认插件位于 `nativePC/plugins/WorldMakeover.dll`，然后从 Steam 启动游戏。
+1. 确认已安装适用于当前游戏版本的 Stracker's Loader 或启用了 Stracker 兼容层的 Astera Loader。
+2. 退出游戏，在 [Releases](https://github.com/moon135246/WorldMakeover/releases/latest) 下载 `WorldMakeover-v1.1.6.zip`。GitHub 自动提供的 `Source code` 只用于编译。
+3. 将所需目录合并到 `MonsterHunterWorld.exe` 所在目录。**使用 Astera Loader 的玩家**请合并包中的 `nativePC` 和 `AsteraLoader` 两个目录，启用加载器的 `stracker_compat`。普通 Stracker 用户只需要 `nativePC`。确认主插件位于 `nativePC/plugins/WorldMakeover.dll`。
 
 | 使用环境 | 默认打开方式 |
 | --- | --- |
@@ -26,7 +28,7 @@
 
 平台接入成功后由 Hub 管理开关键，改过键时以平台设置为准。两种入口都可以切换浅色和经典深色。世界版无需 BS、UBS 或 Lua 环境。
 
-**中英文切换（main 分支）**　独立面板标题栏的地球按钮显示可以切换到的语言。点 **English** 或 **中文** 即可切换，选择保存在外观管理器配置目录的 `language.txt`。接入支持语言联动的 Hub 后，按钮自动隐藏，插件目录和页面跟随 Hub 的语言。旧平台未提供语言接口时仍可单独切换。退出平台后，独立面板沿用自己的选择。
+**中英文切换**　独立面板标题栏的地球按钮显示可以切换到的语言。点 **English** 或 **中文** 即可切换，选择保存在外观管理器配置目录的 `language.txt`。接入支持语言联动的 Hub 后，按钮自动隐藏，插件目录和页面跟随 Hub 的语言。旧平台未提供语言接口时仍可单独切换。退出平台后，独立面板沿用自己的选择。
 
 中英文界面都可以用中文、英文套装名或 `pl` 模型编号搜索。切换语言保留当前角色、搜索词和列表位置。英文套装、NPC 和接待员衣装名称按游戏文本表匹配，外观管理器自己的状态提示单独翻译。
 
@@ -113,7 +115,7 @@
 
 **临时切换预设，重启后会怎样？** 每组优先恢复启动默认，未设置默认的组沿用上次工作状态。游戏中切换时，支持 Parts V1 的差分管理器还可以让本机猎人、同场猎人和已换装 NPC 共用溶解设置。旧版保留显隐同步，无法确认同装来源时等预设保存后更新。
 
-**连续切换外观后，画面被大片三角形挡住怎么办？** 请更新到 1.1.5。插件会分批准备大型外观的贴图，部分部件会稍后显示。若当前场景仍有遮挡，可以切换区域重新载入。
+**连续切换外观后，画面被大片三角形挡住怎么办？** 请使用 1.1.5 或更高版本。插件会分批准备大型外观的贴图，部分部件会稍后显示。若当前场景仍有遮挡，可以切换区域重新载入。
 
 **头发或衣服突然拉成长条怎么办？** DX12 下会自动检查五个部位。若本地原件正常，插件会复核持续出现的异常，只尝试重装受影响的部件，再检查结果。若切换区域后仍能稳定重现，请检查模型本身、混搭和骨骼权重。详见[网格检查](发布/使用说明.md#网格检查与自动恢复)。
 
@@ -121,7 +123,7 @@
 
 **已换装但没有看到截图里的服装怎么办？** 安装包只提供管理器。自定义服装须另行安装，并与选择的系列、性别和部位对应。游戏隐藏头盔时，插件会尊重原设置。
 
-**如何升级或卸载？** 退出游戏后升级，保留 `nativePC/plugins/WorldMakeover` 中的 `rules.txt` 和 `theme.txt`。卸载只需移除 `nativePC/plugins/WorldMakeover.dll`。游戏关闭时可清理该目录下的 `cache`。
+**如何升级或卸载？** 退出游戏后升级，保留 `nativePC/plugins/WorldMakeover` 中的 `rules.txt`、`theme.txt` 和 `language.txt`。卸载时移除 `nativePC/plugins/WorldMakeover.dll`。装过 Astera 适配器的玩家还需移除 `AsteraLoader/plugins/world_makeover_frame`。游戏关闭时可清理 `nativePC/plugins/WorldMakeover/cache`。
 
 ## 使用方法（MOD 作者）
 
@@ -132,7 +134,7 @@
 
 ## 更新日志
 
-**1.1.5** 修复连续切换大型外观时偶发的网格拉伸和大块三角形遮挡。详见[更新日志](CHANGELOG.md)。
+**1.1.6** 支持中英文切换、Hub 语言联动和双语套装搜索。新增可选的 Astera 帧回调适配器。详见[更新日志](CHANGELOG.md)。
 
 ## 致谢
 
