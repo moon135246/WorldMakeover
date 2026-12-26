@@ -1,10 +1,12 @@
+**简体中文** · [English](README.en.md)　|　[使用说明](发布/使用说明.md)
+
 # 怪物猎人：世界／冰原 - 外观管理器
 
 **World Makeover** 可以给本地猎人、同场猎人和 NPC 更换整套外观，也可以分别搭配头、身、腕、腰、脚。比如让月辰酒场接待员穿【冰狼】，只把腰换成【浴场】，旁边的斗技场接待员仍穿原装。
 
 **[下载 1.1.6 安装包](https://github.com/moon135246/WorldMakeover/releases/download/v1.1.6/WorldMakeover-v1.1.6.zip)** · [发布说明](https://github.com/moon135246/WorldMakeover/releases/tag/v1.1.6) · [SHA-256](https://github.com/moon135246/WorldMakeover/releases/download/v1.1.6/SHA256SUMS-v1.1.6.txt) · [完整使用说明](发布/使用说明.md) · [更新日志](CHANGELOG.md)
 
-**English UI** · Press **PgUp** and select **English** beside the globe. If World Plugin Hub manages the language, switch to English in the Hub instead.
+**English UI** · In standalone mode, press **PgUp** and click **English** beside the globe. With World Plugin Hub, choose **English** in the Hub or, on older versions, on the World Makeover page.
 
 仅改变你在本机看到的外观。装备属性、幻化库存和其他玩家的画面保持原样，队友无需安装。支持 Windows x64，开发与验证环境为 Steam《怪物猎人：世界／冰原》15.23.00（421810）、Stracker's Loader、DX12。
 
@@ -22,7 +24,7 @@
 
 | 使用环境 | 默认打开方式 |
 | --- | --- |
-| [World Plugin Hub](https://github.com/moon135246/WorldPluginHub) 1.0.3、1.0.0 或 0.4.0 | **Home** 或 **F9** 打开插件目录，选择「外观管理器」。精简侧栏显示「外观」 |
+| [World Plugin Hub](https://github.com/moon135246/WorldPluginHub) 1.0.4、1.0.3、1.0.0 或 0.4.0 | **Home** 或 **F9** 打开插件目录，选择「外观管理器」。精简侧栏显示「外观」 |
 | World Plugin Hub 0.3.1 | **F10** 打开平台，选择「外观管理器」 |
 | 没有 Hub 或平台未接入 | 游戏在前台时按 **PgUp** 打开独立面板 |
 
