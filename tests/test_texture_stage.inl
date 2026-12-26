@@ -27,12 +27,16 @@ void textureStageTest(Game& g){
     struct Ref {
         uintptr_t value=1;
         Ref(uintptr_t manager,uintptr_t type,const std::string& name,const char* ext){
-            check(manager && type==textureType && name.starts_with("pl\\") &&
+            value=manager!=103 || name!="pl\\A";
+            check(manager && type==textureType && (name.starts_with("pl\\") || name.starts_with("PL\\")) &&
                   std::string_view(ext)==".tex","only named native textures requested");
         }
     };
     Stage<Ref> s;
-    auto held=[&]{return s.jobs.at("arm").held.size();};
+    auto held=[&]{
+        auto& slots=s.jobs.at("arm").slots;
+        return std::count_if(slots.begin(),slots.end(),[](auto& p){return bool(p->ref);});
+    };
     s.begin(101,100);
     for(int i=0;i<16;++i)check(s.defer(root,"arm",1) && held()==2,"shared batch and per-frame cap");
     s.begin(101,120);
@@ -49,6 +53,53 @@ void textureStageTest(Game& g){
     s.defer(root,"arm",2);
     s.begin(102,610);s.begin(102,630);s.begin(102,650);
     check(s.jobs.empty(),"cancelled selection cannot pin texture references");
+    check(s.pool.empty(),"expired plans drop all shared entries");
+    // Distinct sizes fix request order independently of the sorting implementation.
+    fs::resize_file(root/"pl"/"A.tex",43*MiB);
+    fs::resize_file(root/"pl"/"B.tex",41*MiB);
+    fs::copy_file(root/"arm.mrl3",root/"leg.mrl3",fs::copy_options::overwrite_existing);
+    table({"PL/a","PL/B","PL/C"});
+    s.begin(101,680);
+    check(s.defer(root,"leg",1) && s.defer(root,"arm",1) && held()==2 &&
+          s.calls==2 && s.spent==85*MiB,"overlap ignores case and charges only actual requests");
+    s.begin(101,700);
+    check(s.defer(root,"arm",1) && s.defer(root,"leg",1) && s.calls==1 && held()==3,
+          "both consumers wait through the final shared request frame");
+    s.begin(101,720);
+    check(!s.defer(root,"leg",1) && !s.calls,"first consumer mounts without more requests");
+    s.begin(101,740);
+    check(s.jobs.size()==1 && held()==3 && !s.defer(root,"arm",1) && !s.calls,
+          "second consumer outlives the first without losing references");
+    s.begin(101,760);
+    check(s.pool.empty() && s.defer(root,"leg",1),"no permanent texture cache");
+    s.begin(101,780);
+    check(s.defer(root,"arm",2) && s.calls==2,"changed generation never borrows an old plan");
+    s.begin(103,800);
+    check(s.pool.empty() && s.defer(root,"leg",1) && s.calls==2,"manager switch clears shared requests");
+    s.begin(103,820);
+    check(s.defer(root,"arm",1) && s.calls==2 && held()==3,"failed request is retried by the next consumer");
+    s.begin(104,840);
+    check(s.defer(root,"leg",1),"start a plan before a same-size file replacement");
+    for(auto file:{"A","B","C"}){
+        auto p=root/"pl"/(std::string(file)+".tex");
+        fs::last_write_time(p,fs::last_write_time(p)-std::chrono::seconds(3));
+    }
+    s.begin(104,860);
+    check(s.defer(root,"arm",1) && s.calls==2,"new file time invalidates sharing");
+    s.begin(106,862);
+    check(s.defer(root,"leg",1) && s.defer(root,"arm",1),"faster plan begins sharing");
+    s.begin(106,864);
+    check(s.defer(root,"leg",1) && s.calls==1,"producer finishes while consumer waits");
+    s.begin(106,866);
+    check(!s.defer(root,"leg",1),"producer consumed before consumer visits the tail");
+    s.begin(106,868);
+    check(s.jobs.size()==1 && !s.defer(root,"arm",1) && !s.calls && held()==3,
+          "later consumer already owns the tail after producer leaves");
+    fs::resize_file(root/"pl"/"A.tex",120*MiB);
+    s.begin(105,880);
+    check(s.defer(root,"leg",1) && s.defer(root,"arm",1) && s.calls==1 && s.spent==120*MiB &&
+          held()==1,"one oversized image still progresses and shares under an exhausted budget");
+    fs::remove(root/"leg.mrl3");
     fs::resize_file(root/"arm.mrl3",64);
     check(!s.defer(root,"arm",3),"truncated table uses native path");
     for(auto path:{"A","B","C"})fs::remove(root/"pl"/(std::string(path)+".tex"));

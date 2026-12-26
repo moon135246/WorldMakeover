@@ -4,6 +4,8 @@
 #include <cstring>
 #include <fstream>
 #include <set>
+#include <memory>
+#include <tuple>
 
 namespace wm::textures {
 inline constexpr uint64_t MiB=1ull<<20;
@@ -11,7 +13,8 @@ inline constexpr uint64_t batchBytes=96*MiB;
 inline constexpr uintptr_t textureType=0x51c5468; // rTexture on Steam 421810
 struct Image {
     std::string path;
-    uint64_t bytes;
+    uint64_t bytes,modified;
+    std::string key;
 };
 // Read only the bounded MRL3 texture table. Keep the original spelling for
 // the engine. Ignore packed, missing and non-canonical resource names.
@@ -41,26 +44,37 @@ inline std::vector<Image> images(const fs::path& root,const std::string& model){
            key.find("\\\\")!=key.npos ||
            key.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_- \\()")!=key.npos ||
            !seen.insert(key).second)continue;
-        std::error_code ec;
-        auto size=fs::file_size(root/(path+".tex"),ec);
-        if(ec || size<64 || size>512*MiB)continue;
+        WIN32_FILE_ATTRIBUTE_DATA info{};
+        if(!GetFileAttributesExW((root/(path+".tex")).c_str(),GetFileExInfoStandard,&info) ||
+           (info.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY) || info.nFileSizeHigh)continue;
+        auto size=info.nFileSizeLow;
+        if(size<64 || size>512*MiB)continue;
+        auto& t=info.ftLastWriteTime;
         total+=size;
-        result.push_back({std::move(path),size});
+        result.push_back({std::move(path),size,(uint64_t(t.dwHighDateTime)<<32)|t.dwLowDateTime,std::move(key)});
     }
     if(total<batchBytes)return {};
     std::sort(result.begin(),result.end(),[](auto& a,auto& b){return a.bytes>b.bytes;});
     return result;
 }
 
-// The game's 192 MiB COPY upload heap can wrap within ONE model request.
+// The game's DX12 192 MiB COPY upload heap can wrap within ONE model request.
 // Load large loose dependencies through the native manager in earlier frames.
 // Never touch an upload buffer, claim a lease or keep a wearer pointer here.
 template<class Ref> struct Stage {
+    // Only overlapping plans share an acquisition. Reserve even the tail of
+    // each plan so a faster part can mount before a slower one reaches it.
+    struct Slot {
+        std::unique_ptr<Ref> ref;
+        uint64_t acquired{};
+    };
+    using Key=std::tuple<std::string,uint64_t,uint64_t,uint64_t>;
+    std::map<Key,std::weak_ptr<Slot>> pool;
     struct Job {
         uint64_t stamp{},used{},last{},touched{};
         size_t next{};
         std::vector<Image> plan;
-        std::vector<std::unique_ptr<Ref>> held;
+        std::vector<std::shared_ptr<Slot>> slots;
         bool consumed{};
     };
     std::map<std::string,Job> jobs;
@@ -68,13 +82,14 @@ template<class Ref> struct Stage {
     uint64_t frame{},now{},spent{};
     unsigned calls{};
     void begin(uintptr_t source,uint64_t tick) {
-        if(manager!=source)jobs.clear();
+        if(manager!=source){jobs.clear();pool.clear();}
         manager=source;now=tick;spent=0;calls=0;++frame;
         std::erase_if(jobs,[&](auto& it){
             // Allow the next poll even across a single slow frame.
             const auto& job=it.second;
             return job.consumed || (now-job.used>350 && frame>job.touched+2);
         });
+        std::erase_if(pool,[](const auto& it){return it.second.expired();});
     }
     bool defer(const fs::path& root,const std::string& path,uint64_t stamp) {
         if(!manager || path.empty())return false;
@@ -84,15 +99,29 @@ template<class Ref> struct Stage {
             job={};
             job.stamp=stamp;
             job.plan=images(root,path);
+            job.slots.reserve(job.plan.size());
+            for(auto& tex:job.plan){
+                auto& weak=pool[{std::move(tex.key),tex.bytes,tex.modified,stamp}];
+                auto slot=weak.lock();
+                if(!slot)weak=slot=std::make_shared<Slot>();
+                job.slots.push_back(std::move(slot));
+            }
         }
         job.used=now;job.touched=frame;
         if(job.plan.empty() || job.consumed){job.consumed=true;return false;}
         while(job.next<job.plan.size()){
             auto& tex=job.plan[job.next];
+            auto& slot=*job.slots[job.next];
+            if(slot.ref){
+                job.last=std::max(job.last,slot.acquired);
+                ++job.next;
+                continue;
+            }
             // One image larger than the allowance must still make progress.
             if(calls>=16 || (spent && spent+tex.bytes>batchBytes))return true;
             auto ref=std::make_unique<Ref>(manager,textureType,tex.path,".tex");
-            if(ref->value)job.held.push_back(std::move(ref));
+            // A failed request still spends budget but is never shared.
+            if(ref->value){slot.ref=std::move(ref);slot.acquired=frame;}
             job.last=frame;
             ++job.next;++calls;spent+=tex.bytes;
         }

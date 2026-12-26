@@ -1,7 +1,7 @@
 #include "Makeover.h"
 #include "AsteraFrame.h"
 #include "NpcPose.h"
-#include "MeshWatch.h"
+#include "MeshReady11.h"
 #include "TextureStage.h"
 #include "HotReload.h"
 #include "FacePeers.h"
@@ -345,7 +345,7 @@ bool stageTextures(const std::string& path){
 // Avoid exposing newly requested geometry to every wearer in the same
 // frame as its COPY recording. Preload loose models once per render path.
 // A published stream is not proof of GPU completion; the asynchronous
-// readback still checks the attached geometry. Never wait on a GPU here.
+// DX12 readback still checks the attached geometry. Never wait on a GPU here.
 template<class Ref> struct ModelStage {
     struct Request {
         std::unique_ptr<Ref> ref;
@@ -671,7 +671,8 @@ void refresh() {
                 const bool allowed=first || now>=fail->second.next;
                 deferred=allowed && !scene && prefetch->defer(desired,variants,now,[](const auto& path,Address model){
                     mesh::View view;
-                    return mesh::identify(gameBase,mesh::Group{path,model,{}},view);
+                    return mesh::identify(gameBase,mesh::Group{path,model,{}},view) ||
+                           mesh::published11(gameBase,path,model);
                 },[&](size_t i){
                     // A visibility alias can share the original MRL3.
                     return stageTextures(sources[i]);

@@ -21,6 +21,40 @@ int main() try {
     test_frame::test();
     testEffectiveFace();
     testMeshHealth();
+    {
+        using namespace wm::mesh;
+        D3D11_BUFFER_DESC d{};
+        d.ByteWidth=96;d.BindFlags=9;d.Usage=D3D11_USAGE_IMMUTABLE;
+        check(valid11(d,96,D3D11_BIND_VERTEX_BUFFER) && !valid11(d,96,D3D11_BIND_INDEX_BUFFER) &&
+              !valid11(d,95,D3D11_BIND_VERTEX_BUFFER),"DX11 requires exact stream size and matching bind bit");
+        d.ByteWidth=6;d.BindFlags=10;
+        check(valid11(d,6,D3D11_BIND_INDEX_BUFFER),"DX11 small immutable indices with additional flags");
+        d.Usage=D3D11_USAGE_STAGING;
+        check(!valid11(d,6,D3D11_BIND_INDEX_BUFFER),"DX11 staging data cannot signal publication");
+        Block root(8),single(128),renderer(0x14a8),model(0x120),vw(0x68),iw(0x68),vb(32),ib(32);
+        auto base=addr(root)-0x51c4480;
+        put(root,0,addr(single));put(single,0,base+0x31e2e70);put(single,0x78,addr(renderer));
+        put(renderer,0x1488,uintptr_t(1));put(renderer,0x14a0,1u);
+        std::memcpy(model.data()+12,"PL/A.mod3",10);
+        put(model,0xc8,addr(model));put(model,0xd0,1u);put(model,0x100,96u);
+        put(model,0x110,addr(vw));put(model,0x108,addr(iw));
+        put(vw,0,base+0x354d158);put(iw,0,base+0x354d8b0);
+        put(vw,0x60,addr(vb));put(iw,0x60,addr(ib));
+        put(vb,0,base+0x35455a8);put(ib,0,base+0x35455f0);
+        put(vb,0x10,96u);put(ib,0x10,6u);
+        put(vb,0x18,uintptr_t(2));put(ib,0x18,uintptr_t(3));
+        View11 v;
+        auto published=[&]{return snapshot11(base,"pl\\a",addr(model),v);};
+        check(published() && !snapshot11(base,"pl\\b",addr(model),v),"DX11 validates model path and both wrappers");
+        put(renderer,0x1470,uintptr_t(4));
+        check(!published(),"DX12 renderer never enters the DX11 probe");
+        put(renderer,0x1470,uintptr_t(0));put(ib,0x10,7u);
+        check(!published(),"DX11 rejects truncated index pairs");
+        put(ib,0x10,6u);put(vb,0x18,uintptr_t(0));
+        check(!published(),"DX11 waits on absent vertex resources");
+        put(vb,0x18,uintptr_t(2));put(ib,0,base+0x3539990);
+        check(!published(),"DX11 rejects incompatible backing before COM access");
+    }
     using namespace wm;
     {
         // 421810 frame boundary, including the final comparison of the
@@ -303,7 +337,7 @@ int main() try {
         stage.begin(100);stage.finish();
         check(stage.batch.empty(),"cancelled change releases outstanding references");
         for(int t=0;t<3;++t){stage.begin(100);stage.defer(paths,variants,700+t*100,busy);stage.finish();}
-        stage.begin(100);check(!stage.defer(paths,variants,1550,busy),"unavailable DX12 cannot stall outfit indefinitely");
+        stage.begin(100);check(!stage.defer(paths,variants,1550,busy),"unknown or unavailable streams cannot stall outfit indefinitely");
         stage.finish();
         auto mix=paths;
         mix[1]="other";
