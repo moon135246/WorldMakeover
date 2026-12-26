@@ -9,6 +9,8 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 DLL = "nativePC/plugins/WorldMakeover.dll"
+AL = "AsteraLoader/plugins/world_makeover_frame/"
+RELAY = AL+"world_makeover_frame.dll"
 BASE = "nativePC/plugins/WorldMakeover/"
 LICENSES = ("LICENSE.SafetyHook", "LICENSE.Zydis", "LICENSE.Zycore",
             "WorldDiff-LICENSE.txt", "WorldShapeKeys-LICENSE.txt", "WorldPluginHub-LICENSE.txt")
@@ -68,9 +70,10 @@ def main():
                 BASE+"更新日志.md": ROOT / "CHANGELOG.md"}
     for f in LICENSES:
         original[BASE+"licenses/"+f] = ROOT / "licenses" / f
-    names = {DLL, *original}
-    actual = {p.relative_to(args.stage).as_posix()
-              for p in (args.stage / "nativePC").rglob("*") if p.is_file()}
+    original[AL+"LICENSE.AsteraLoader.txt"] = ROOT / "third_party/al/LICENSE"
+    names = {DLL, RELAY, *original}
+    actual = {p.relative_to(args.stage).as_posix() for folder in ("nativePC", "AsteraLoader")
+              for p in (args.stage / folder).rglob("*") if p.is_file()}
     require(names == actual, f"Unexpected or missing files: {sorted(names ^ actual)}")
     body = {}
     for name in sorted(names, key=lambda x: (x != DLL, x)):
@@ -78,9 +81,12 @@ def main():
         require(source.resolve().is_relative_to(args.stage.resolve()) and not source.is_symlink(),
                 f"Not a regular staged file: {name}")
         body[name] = source.read_bytes()
-        if name != DLL:
+        if name in original:
             require(body[name] == original[name].read_bytes(), "Out of date: " + name)
     check_binary(body[DLL], version)
+    require(body[RELAY].startswith(b"MZ") and all(s in body[RELAY] for s in
+            (b"al_plugin_init\0", b"al_plugin_info\0", b"WorldMakeoverBindFrameV1\0",
+             b"al.frame\0", version.encode()+b"\0")), "Missing or incompatible Astera adapter")
     manifest = "".join(f"{digest(data)}  {name}\n" for name, data in body.items()).encode()
     put(args.stage / "SHA256.txt", manifest, args.check)
     archive = io.BytesIO()

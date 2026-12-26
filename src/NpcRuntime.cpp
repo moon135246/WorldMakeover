@@ -1,4 +1,5 @@
 #include "Makeover.h"
+#include "AsteraFrame.h"
 #include "NpcPose.h"
 #include "MeshWatch.h"
 #include "TextureStage.h"
@@ -823,7 +824,7 @@ bool supportsFramePoint(const uint8_t* update) {
     return !memcmp(update+framePoint-sizeof(before),before,sizeof(before)) &&
            !memcmp(update+framePoint,atPoint,sizeof(atPoint));
 }
-void onFrame(SafetyHookContext&) {
+void updateFrame() {
     static ULONGLONG next{};
     auto now=GetTickCount64();
     textureStage().begin(at<Address>(gameBase,0x5123a00),now);
@@ -837,6 +838,22 @@ void onFrame(SafetyHookContext&) {
         if(textureStage().calls!=before)next=now+25;
     }
 }
+void onFrame(SafetyHookContext&) { updateFrame(); }
+void __cdecl onAsteraFrame(uint64_t index) noexcept {
+    if(!npcReady.load())return;
+    try {
+        static bool reported{};
+        if(!reported){
+            reported=true;
+            log("Astera al.frame BEGIN active index="+std::to_string(index));
+        }
+        updateFrame();
+    } catch(...) {
+        // Exceptions cannot cross the AL C boundary.
+        static bool warned{};
+        if(!warned){warned=true;try { log("Astera frame update failed"); }catch(...){}}
+    }
+}
 }
 NpcStatus npcStatus(const std::string& key) {
     if(!npcReady) return {{},L"当前版本的 NPC 装配入口未就绪"};
@@ -847,24 +864,43 @@ NpcStatus npcStatus(const std::string& key) {
 std::wstring npcResult(const std::string& key) {return npcStatus(key).text;}
 bool installNpcRuntime(uintptr_t base) {
     gameBase=base;
+    HMODULE relay=GetModuleHandleW(astera::moduleName);
+    auto bindFrame=relay?reinterpret_cast<astera::Bind>(GetProcAddress(relay,astera::bindName)):nullptr;
+    const auto clock=astera::choose(GetModuleHandleW(L"AsteraLoader.dll")!=nullptr,
+        GetModuleHandleW(L"mhw_dlss.dll")!=nullptr,relay!=nullptr,bindFrame!=nullptr);
+    if(clock==astera::Clock::unavailable){
+        log("Astera frame service missing: install AsteraLoader/plugins/world_makeover_frame/world_makeover_frame.dll");
+        return false;
+    }
     auto bytes=[](size_t offset,std::initializer_list<uint8_t> expected) {
         return !memcmp(reinterpret_cast<void*>(gameBase+offset),expected.begin(),expected.size());
     };
     if(!bytes(0x222e630,{0x4c,0x89,0x4c,0x24,0x20,0x4c,0x89,0x44,0x24,0x18}) ||
        !bytes(0x22378d0,{0x48,0x81,0xec,0xf8,0,0,0}) ||
-       !supportsFramePoint(reinterpret_cast<const uint8_t*>(base+frameUpdate)) ||
+       (clock==astera::Clock::native && !supportsFramePoint(reinterpret_cast<const uint8_t*>(base+frameUpdate))) ||
        !bytes(0x1f90211,{0x41,0xb9,0,0,2,0})) return false;
     auto drawResult=SafetyHookInline::create(reinterpret_cast<void*>(base+0x222e630),reinterpret_cast<void*>(draw),SafetyHookInline::StartDisabled);
-    auto frameResult=SafetyHookMid::create(reinterpret_cast<void*>(base+frameUpdate+framePoint),
-                                           onFrame,SafetyHookMid::StartDisabled);
+    // The full Main:Update body belongs to AL and its clients, including
+    // MHW DLSS 0.40 during late Reflex install and shutdown verification.
+    if(clock==astera::Clock::native){
+        auto result=SafetyHookMid::create(reinterpret_cast<void*>(base+frameUpdate+framePoint),
+                                          onFrame,SafetyHookMid::StartDisabled);
+        if(!result)return false;
+        frameHook=std::move(*result);
+    }
     auto poseResult=SafetyHookInline::create(reinterpret_cast<void*>(base+0x22378d0),reinterpret_cast<void*>(finishPose),SafetyHookInline::StartDisabled);
-    if(!drawResult || !frameResult || !poseResult) return false;
-    drawHook=std::move(*drawResult);frameHook=std::move(*frameResult);
+    if(!drawResult || !poseResult) return false;
+    drawHook=std::move(*drawResult);
     poseHook=std::move(*poseResult);
     if(!drawHook.enable()) return false;
     if(!poseHook.enable()) { (void)drawHook.disable(); return false; }
-    if(!frameHook.enable()) { (void)poseHook.disable(); (void)drawHook.disable(); return false; }
-    log("Frame update enabled after main entry");
+    if(clock==astera::Clock::astera ? !bindFrame(onAsteraFrame) : !frameHook.enable()) {
+        (void)poseHook.disable(); (void)drawHook.disable();
+        log("Frame registration failed; Main:Update left untouched");
+        return false;
+    }
+    log(clock==astera::Clock::astera ? "Frame update via Astera al.frame; Main:Update untouched" :
+        "Frame update enabled after main entry");
     // Optional and version-checked. An incompatible physics patch must not
     // disable normal equipment, face suppression or built-in CTC updates.
     if(bytes(0x1ff713a,{0x8b,0x8b,0xa0,0,0,0,0x8d,0x81,0x6a,0xff,0xff,0xff,

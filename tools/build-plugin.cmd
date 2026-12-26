@@ -45,7 +45,15 @@ popd
 cl /nologo /experimental:deterministic /pathmap:"%ROOT%"=WorldMakeover /std:c++latest /utf-8 /O2 /MT /W4 /EHsc /LD /DUNICODE /D_UNICODE /DZYDIS_STATIC_BUILD /DZYCORE_STATIC_BUILD /I"%LIBDIR%" "%SRC%\Plugin.cpp" "%SRC%\Game.cpp" "%SRC%\HunterVariants.cpp" "%SRC%\Settings.cpp" "%SRC%\NpcLabels.cpp" "%SRC%\NpcRuntime.cpp" "%SRC%\NpcPose.cpp" "%SRC%\NpcVariants.cpp" "%SRC%\Panel.cpp" "%LIBDIR%\safetyhook.cpp" Zydis.obj WorldMakeover.res /FeWorldMakeover.dll /link /Brepro /INCREMENTAL:NO user32.lib gdi32.lib dwmapi.lib gdiplus.lib comctl32.lib
 if errorlevel 1 exit /b 1
 popd
+pushd "%OUT%" || exit /b 1
+cl /nologo /experimental:deterministic /pathmap:"%ROOT%"=WorldMakeover /std:c++latest /utf-8 /O2 /MT /W4 /EHsc /LD "%SRC%\AsteraFrame.cpp" /Feworld_makeover_frame.dll /link /Brepro /INCREMENTAL:NO
+if errorlevel 1 exit /b 1
+popd
 if /i "%~1"=="--test-only" exit /b 0
+set "ALDIR=%DIST%\AsteraLoader\plugins\world_makeover_frame"
+if not exist "%ALDIR%" mkdir "%ALDIR%" || exit /b 1
+copy /y "%OUT%\world_makeover_frame.dll" "%ALDIR%\" >nul || exit /b 1
+copy /y "%ROOT%\third_party\al\LICENSE" "%ALDIR%\LICENSE.AsteraLoader.txt" >nul || exit /b 1
 if not exist "%PKG%\WorldMakeover\licenses" mkdir "%PKG%\WorldMakeover\licenses" || exit /b 1
 copy /y "%OUT%\WorldMakeover.dll" "%PKG%\WorldMakeover.dll" >nul || exit /b 1
 copy /y "%ROOT%\LICENSE" "%PKG%\WorldMakeover\LICENSE.txt" >nul || exit /b 1

@@ -15,8 +15,10 @@ void check(bool ok,const char* label) {
 }
 #include "test_effective_face.inl"
 #include "test_mesh_health.inl"
+#include "test_astera.inl"
 int main() try {
     std::cout<<std::unitbuf;
+    test_frame::test();
     testEffectiveFace();
     testMeshHealth();
     using namespace wm;

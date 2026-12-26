@@ -8,6 +8,7 @@ World Makeover 的原创代码和文档采用 GPL-3.0-only（仅限 GNU GPL 第 
 
 | 组件 | 用途 | 许可原文 |
 | --- | --- | --- |
+| [Astera Loader](https://github.com/wowo-dot/AsteraLoader) | 可选帧更新适配器使用的 API 1.8 头文件 | [MIT](third_party/al/LICENSE)，随适配器附 LICENSE.AsteraLoader.txt |
 | [SafetyHook 0.7.0](https://github.com/cursey/safetyhook/tree/19223663fb8a573253ffb2e82da87cc354bf5c16) | x64 函数挂接 | [Boost Software License 1.0](licenses/LICENSE.SafetyHook) |
 | [Zydis 4.1.0](https://github.com/zyantific/zydis/tree/569320ad3c4856da13b9dbf1f0d9e20bda63870e) | SafetyHook 使用的指令解码库 | [MIT](licenses/LICENSE.Zydis) |
 | [Zycore](https://github.com/zyantific/zycore-c/tree/74620eefd233bec20daeb66e78e744ff06e273b7) | 随 Zydis 合并源码提供 | [MIT](licenses/LICENSE.Zycore) |
