@@ -89,13 +89,13 @@
             line(y+54,22,ui::tr(L"与 AVM 共用设置，修改后需重启游戏。",L"Shared with AVM. Changes require a restart."),p.colors.secondary);
         }
         if(b.h-y>128){
-            line(y+78,22,ui::tr(L"自动档按可用内存和显卡预算选择，最高 384 MiB。",L"Auto checks RAM and GPU budgets, up to 384 MiB."),p.colors.secondary);
+            line(y+78,22,ui::tr(L"自动档按可用内存和显卡预算选择，最高 512 MiB。",L"Auto checks RAM and GPU budgets, up to 512 MiB."),p.colors.secondary);
             line(y+101,22,ui::tr(L"核显或余量不足时保留原版，换装仍会分批加载。",L"UMA or low memory keeps stock. Staging stays on."),p.colors.secondary);
         }
         if(b.h-y>250){
             p.heading({b.x+11,b.y+y+148,b.w-22,26},ui::tr(L"如何选择",L"Choosing a mode"),15,p.colors.accent);
             line(y+178,21,ui::tr(L"日常使用可选自动。手动档仍会检查余量。",L"Auto is for everyday use. Manual limits still apply."),p.colors.text);
-            line(y+201,21,ui::tr(L"512 和 1024 MiB 只供手动选择，不保证更快。",L"512 and 1024 MiB are manual. Speed gains vary."),p.colors.text);
+            line(y+201,21,ui::tr(L"1024 MiB 仅供手动实验，不保证更快。",L"1024 MiB is manual only. Speed gains vary."),p.colors.text);
             line(y+224,21,ui::tr(L"如有卡顿或异常，选择原版 192 后重启。",L"For issues, select Stock 192 and restart."),p.colors.text);
         }
     }

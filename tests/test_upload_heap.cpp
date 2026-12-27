@@ -13,8 +13,8 @@ void policy(){
     for(auto vendor:{0x1002u,0x10deu,0x8086u,0xffffu}){
         auto m=desktop;
         m.vendor=vendor;
-        check(choose(m,0).recommended==384 && choose(m,0).target==384,"auto cap");
-        check(choose(m,stock).target==stock && choose(m,stock).recommended==384,"default stock");
+        check(choose(m,0).recommended==512 && choose(m,0).target==512,"auto cap");
+        check(choose(m,stock).target==stock && choose(m,stock).recommended==512,"default stock");
         for(int n:levels)check(choose(m,n).target==n,"discrete manual");
         m.uma=true;
         check(choose(m,0).phase==Phase::sharedMemory,"UMA");
@@ -25,9 +25,20 @@ void policy(){
         check(choose(m,0).target==stock && choose(m,1024).phase==Phase::unknown,"unknown budget");
     }
     for(auto [ram,target]:{std::pair{8192,192},{11263,192},{11264,256},{16384,256},
-                          {19455,256},{19456,320},{24576,320},{28671,320},{28672,384}}){
+                          {19455,256},{19456,320},{24576,320},{28671,320},{28672,512}}){
         auto m=desktop;m.ram=ram;
         check(choose(m,0).target==target,"auto by RAM");
+    }
+    // A single missing budget must veto the new automatic tier. Lower
+    // tiers may still be eligible even when a manual 512 request is refused.
+    for(auto [fieldPtr,limit]:{std::pair{&Facts::ram,28672},{&Facts::free,11264},
+                                {&Facts::commit,13312},{&Facts::sharedFree,3072},{&Facts::localFree,1024}}){
+        auto m=desktop;m.*fieldPtr=limit;
+        check(choose(m,0).target==512 && choose(m,512).target==512,"512 inclusive");
+        --(m.*fieldPtr);
+        int lower=(fieldPtr==&Facts::ram || fieldPtr==&Facts::localFree)?320:384;
+        check(choose(m,0).target==lower,"512 auto fallback");
+        check(choose(m,512).target==stock,"512 manual refused");
     }
     for(auto [fieldPtr,limit]:{std::pair{&Facts::ram,28672},{&Facts::free,12288},
                                 {&Facts::commit,14336},{&Facts::sharedFree,4096},{&Facts::localFree,1024}}){
