@@ -4,7 +4,7 @@
 
 Change how your hunter, other hunters and NPCs look on your screen. Pick a full armor set or mix individual pieces. For example, you can give the Pub Lass in Seliana the **Direwolf+** set with a **Thermae** waist piece and leave the Pub Arena Manager beside her in her usual outfit.
 
-**[Download 1.1.6](https://github.com/moon135246/WorldMakeover/releases/download/v1.1.6/WorldMakeover-v1.1.6.zip)** · [Release notes](https://github.com/moon135246/WorldMakeover/releases/tag/v1.1.6) · [SHA-256](https://github.com/moon135246/WorldMakeover/releases/download/v1.1.6/SHA256SUMS-v1.1.6.txt) · [Full user guide](发布/USER_GUIDE.en.md) · [Changelog](CHANGELOG.md)
+**[Download 1.2.0](https://github.com/moon135246/WorldMakeover/releases/download/v1.2.0/WorldMakeover-v1.2.0.zip)** · [Release notes](https://github.com/moon135246/WorldMakeover/releases/tag/v1.2.0) · [SHA-256](https://github.com/moon135246/WorldMakeover/releases/download/v1.2.0/SHA256SUMS-v1.2.0.txt) · [Full user guide](发布/USER_GUIDE.en.md) · [Changelog](CHANGELOG.md)
 
 **Switch to English** · In standalone mode, press **PgUp** and click **English** beside the globe. With World Plugin Hub, choose **English** in the Hub or, on older versions, on the World Makeover page.
 
@@ -18,9 +18,9 @@ World Makeover changes only what you see. Your equipment stats and layered armor
 
 ### 1. Install and open the panel
 
-The plugin runs on 64-bit Windows. Development and testing used the Steam version of Monster Hunter: World / Iceborne 15.23.00 (421810), Stracker's Loader and DX12. You don't need BS, UBS or Lua.
+The plugin runs on 64-bit Windows. Development and testing used the Steam version of Monster Hunter: World / Iceborne 15.23.00 (421810), Stracker's Loader, DX11 and DX12. You don't need BS, UBS or Lua.
 
-1. Close the game. Download `WorldMakeover-v1.1.6.zip` from [Releases](https://github.com/moon135246/WorldMakeover/releases/latest). GitHub's **Source code** archives are for building the plugin.
+1. Close the game. Download `WorldMakeover-v1.2.0.zip` from [Releases](https://github.com/moon135246/WorldMakeover/releases/latest). GitHub's **Source code** archives are for building the plugin.
 2. Open the folder containing `MonsterHunterWorld.exe`. With **Stracker's Loader**, merge the ZIP's `nativePC` folder into that folder. With **Astera Loader**, merge **both** `nativePC` and `AsteraLoader` and enable `stracker_compat`.
 3. Check that `nativePC/plugins/WorldMakeover.dll` is in place. Start the game and use the shortcut for your setup.
 
@@ -139,9 +139,9 @@ If you replace a model at the same path while wearing it, finish copying the fil
 - **Test custom bone chains in motion.** NPCs use the outfit's skeleton and physics data. Check the weights, CTC and CCL files, then watch the character idle, turn and speak.
 - **Include the matching head visibility file.** Ship the correct `.evhl` and check for leftover files when replacing a mod in the same armor slot.
 
-## What's new in 1.1.6
+## What's new in 1.2.0
 
-Switch between English and Simplified Chinese, follow the Hub's language and search for sets in either language. The package also includes an optional Astera frame callback adapter. [Full changelog in Chinese](CHANGELOG.md).
+You can now adjust the [DX12 upload heap](发布/USER_GUIDE.en.md#dx12-upload-heap). Keep the default 192 MiB or try Auto and restart the game. Both DX11 and DX12 avoid duplicate texture requests. This update also improves compatibility with visibility controllers and NPC physics. [Full changelog in Chinese](CHANGELOG.md).
 
 ## Credits
 

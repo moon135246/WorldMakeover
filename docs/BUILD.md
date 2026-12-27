@@ -26,6 +26,7 @@ Windows x64，Visual Studio 2022 或 Build Tools 的「使用 C++ 的桌面开�
 
 | 测试 | 验证内容 |
 | --- | --- |
+| test_upload_heap | DX12 设备预算、手动选档与回退 |
 | test_npc_pose | 原生骨链与换装骨链的动作匹配 |
 | test_npc_runtime | NPC 角色分派、单件重挂、网格边界、异常复核与冷却、Astera 帧订阅和退出 |
 | test_npc_sync | 合成模型与差分预设，检查启动默认、同装实时显隐、写入重试和重启恢复 |
@@ -48,7 +49,7 @@ python -B .\tools\package.py --check
 
 第一步更新 `发布/SHA256.txt` 并在 `build/release/` 创建安装 ZIP 和对应的 `SHA256SUMS-v<版本>.txt`。第二步只读检查版本、文件清单、许可原文、ZIP 内容和外部校验文件。可用 `--stage` 和 `--out` 指定输入和输出的绝对目录。
 
-1.1.6 安装 ZIP 包含 `nativePC` 和 `AsteraLoader`。普通 Stracker 环境只需要前者。通过 Astera Loader 0.2.3 和 stracker_compat 启动时，两者都必须合并到游戏目录。配套模块使用加载器提供的 `al.frame` 回调，缺失时暂停 NPC 装配，避免影响 MHW DLSS 的帧更新校验。ZIP 不带加载器或超分插件。打包脚本发现额外配置、模型、日志或其他文件时会停止。源码仓库中的 `发布/SHA256.txt` 对应正式版的安装文件，从源码用不同工具链重建后可能变化。校验下载包请使用该版本 Release 附带的校验文件。
+1.2.0 安装 ZIP 包含 `nativePC` 和 `AsteraLoader`。普通 Stracker 环境只需要前者。通过 Astera Loader 0.2.3 和 stracker_compat 启动时，两者都必须合并到游戏目录。配套模块使用加载器提供的 `al.frame` 回调，缺失时暂停 NPC 装配，避免影响 MHW DLSS 的帧更新校验。ZIP 不带加载器或超分插件。打包脚本发现额外配置、模型、日志或其他文件时会停止。源码仓库中的 `发布/SHA256.txt` 对应正式版的安装文件，从源码用不同工具链重建后可能变化。校验下载包请使用该版本 Release 附带的校验文件。
 
 ## 资源索引
 

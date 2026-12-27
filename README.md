@@ -4,11 +4,11 @@
 
 **World Makeover** 可以给本地猎人、同场猎人和 NPC 更换整套外观，也可以分别搭配头、身、腕、腰、脚。比如让月辰酒场接待员穿【冰狼】，只把腰换成【浴场】，旁边的斗技场接待员仍穿原装。
 
-**[下载 1.1.6 安装包](https://github.com/moon135246/WorldMakeover/releases/download/v1.1.6/WorldMakeover-v1.1.6.zip)** · [发布说明](https://github.com/moon135246/WorldMakeover/releases/tag/v1.1.6) · [SHA-256](https://github.com/moon135246/WorldMakeover/releases/download/v1.1.6/SHA256SUMS-v1.1.6.txt) · [完整使用说明](发布/使用说明.md) · [更新日志](CHANGELOG.md)
+**[下载 1.2.0 安装包](https://github.com/moon135246/WorldMakeover/releases/download/v1.2.0/WorldMakeover-v1.2.0.zip)** · [发布说明](https://github.com/moon135246/WorldMakeover/releases/tag/v1.2.0) · [SHA-256](https://github.com/moon135246/WorldMakeover/releases/download/v1.2.0/SHA256SUMS-v1.2.0.txt) · [完整使用说明](发布/使用说明.md) · [更新日志](CHANGELOG.md)
 
 **English UI** · In standalone mode, press **PgUp** and click **English** beside the globe. With World Plugin Hub, choose **English** in the Hub or, on older versions, on the World Makeover page.
 
-仅改变你在本机看到的外观。装备属性、幻化库存和其他玩家的画面保持原样，队友无需安装。支持 Windows x64，开发与验证环境为 Steam《怪物猎人：世界／冰原》15.23.00（421810）、Stracker's Loader、DX12。
+仅改变你在本机看到的外观。装备属性、幻化库存和其他玩家的画面保持原样，队友无需安装。支持 Windows x64，开发与验证环境为 Steam《怪物猎人：世界／冰原》15.23.00（421810）、Stracker's Loader、DX11 和 DX12。
 
 ![浅色界面，酒场的接待员 npc710 穿着冰狼，腰部单独使用浴场](docs/images/npc-mix.png)
 
@@ -19,7 +19,7 @@
 ### 1. 安装和打开
 
 1. 确认已安装适用于当前游戏版本的 Stracker's Loader 或启用了 Stracker 兼容层的 Astera Loader。
-2. 退出游戏，在 [Releases](https://github.com/moon135246/WorldMakeover/releases/latest) 下载 `WorldMakeover-v1.1.6.zip`。GitHub 自动提供的 `Source code` 只用于编译。
+2. 退出游戏，在 [Releases](https://github.com/moon135246/WorldMakeover/releases/latest) 下载 `WorldMakeover-v1.2.0.zip`。GitHub 自动提供的 `Source code` 只用于编译。
 3. 将所需目录合并到 `MonsterHunterWorld.exe` 所在目录。**使用 Astera Loader 的玩家**请合并包中的 `nativePC` 和 `AsteraLoader` 两个目录，启用加载器的 `stracker_compat`。普通 Stracker 用户只需要 `nativePC`。确认主插件位于 `nativePC/plugins/WorldMakeover.dll`。
 
 | 使用环境 | 默认打开方式 |
@@ -136,7 +136,7 @@
 
 ## 更新日志
 
-**1.1.6** 支持中英文切换、Hub 语言联动和双语套装搜索。新增可选的 Astera 帧回调适配器。详见[更新日志](CHANGELOG.md)。
+**1.2.0** 新增 [DX12 上传堆设置](发布/使用说明.md#dx12-上传堆)。默认保留 192 MiB，建议先试自动档，修改后需重启游戏。DX11 和 DX12 都会减少重复的贴图预载，另改善了变身插件优先级和 NPC 扩展物理兼容性。详见[更新日志](CHANGELOG.md)。
 
 ## 致谢
 
