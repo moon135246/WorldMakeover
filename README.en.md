@@ -141,7 +141,7 @@ If you replace a model at the same path while wearing it, finish copying the fil
 
 ## What's new in 1.2.0
 
-You can now adjust the [DX12 upload heap](发布/USER_GUIDE.en.md#dx12-upload-heap). Keep the default 192 MiB or try Auto and restart the game. Both DX11 and DX12 avoid duplicate texture requests. This update also improves compatibility with visibility controllers and NPC physics. [Full changelog in Chinese](CHANGELOG.md).
+You can now adjust the [DX12 upload heap](发布/USER_GUIDE.en.md#dx12-upload-heap). Keep the default 192 MiB or try Auto (up to 512 MiB) and restart the game. If you also use AVM, update both plugins. Both DX11 and DX12 avoid duplicate texture requests. This update also improves compatibility with visibility controllers and NPC physics. [Full changelog in Chinese](CHANGELOG.md).
 
 ## Credits
 

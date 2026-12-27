@@ -267,7 +267,7 @@ If large outfits sometimes load with missing textures or distorted meshes, try *
 2. Choose **Auto**, exit the game completely and start it again. Check the active capacity in the panel.
 3. If performance or stability gets worse, select **Stock 192** and restart. If the game will not start, close it and move `%LOCALAPPDATA%\MHWWorldShared\UploadHeap.ini` out of that folder.
 
-Auto can select 256, 320 or 384 MiB. The game keeps its original capacity on shared-memory GPUs, when budgets are low or when device checks fail. Manual choices also require enough memory. Only manual selection offers 512 and 1024 MiB. **1024 MiB is experimental** and requires confirmation. It uses an extra 832 MiB. One test with MHWSS 1.0.2 and FSR at this setting crashed on exit. The cause is unknown. Larger heaps do not guarantee faster loading.
+Auto can select 256, 320, 384 or 512 MiB. The game keeps its original capacity on shared-memory GPUs, when budgets are low or when device checks fail. Manual choices also require enough memory. If both plugins are installed, update both. Only 1024 MiB requires manual selection. **1024 MiB is experimental** and requires confirmation. It uses an extra 832 MiB. One test with MHWSS 1.0.2 and FSR at this setting crashed on exit. The cause is unknown. Larger heaps do not guarantee faster loading.
 
 World Makeover and Armor Variant Manager for World 2.2.0 share this setting. Either plugin works on its own. When both are installed, only one applies the change. Removing one plugin leaves the shared setting active for the other. Avoid running a separate upload heap extension at the same time.
 
