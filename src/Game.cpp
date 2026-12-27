@@ -1,4 +1,5 @@
 #include "Makeover.h"
+#include "OptionalStartup.h"
 #include "NpcVariants.h"
 #include "HunterSchedule.h"
 #include "HunterVariants.h"
@@ -55,6 +56,24 @@ bool hook(SafetyHookInline& dst,uintptr_t off,void* detour) {
     if(!result) return false;
     dst=std::move(*result);
     return dst.enable().has_value();
+}
+startup::Result installResource() {
+    using enum startup::Result;
+    auto* entry=reinterpret_cast<uint8_t*>(base+0x22228d0);
+    static const auto original=field<startup::Prefix>(base,0x22228d0);
+    if(!startup::sameResourceEntry(entry,original))return unavailable;
+    auto result=SafetyHookInline::create(entry,reinterpret_cast<void*>(resource),SafetyHookInline::StartDisabled);
+    if(!result){
+        auto& error=result.error();
+        if(original.front()==0xe9 && error.type==SafetyHookInline::Error::IP_RELATIVE_INSTRUCTION_OUT_OF_RANGE &&
+           error.ip==entry)return noSpace;
+        return unavailable;
+    }
+    const auto& saved=result->original_bytes();
+    if((original.front()==0xe9 && saved.size()!=original.size()) || !startup::sameResourceEntry(entry,original) ||
+       memcmp(saved.data(),entry,saved.size()))return unavailable;
+    resourceHook=std::move(*result);
+    return resourceHook.enable()?enabled:unavailable;
 }
 }
 static bool validCtc(uintptr_t unit,uintptr_t offset) noexcept {
@@ -207,11 +226,7 @@ void install() {
         setAccessory=reinterpret_cast<Assemble>(base+0x12f1680);
         hunterReady=hook(updateHook,0x1257e30,reinterpret_cast<void*>(tick));
     }
-    // Stracker can already own the first five bytes. SafetyHook chains that jump.
-    bool entry=match(0x22228d0,{0x48,0x89,0x5c,0x24,8}) || match(0x22228d0,{0xe9});
-    if(entry && match(0x22228d5,{0x48,0x89,0x6c,0x24,0x10}) &&
-       match(0x22228ea,{0x48,0x83,0xec,0x30,0x80,0xb9,0x7b,0x80,0x20,0,0}))
-        hook(resourceHook,0x22228d0,reinterpret_cast<void*>(resource));
+    startup::resource.begin(installResource,GetTickCount64());
     npcReady=installNpcRuntime(base);
     log("Steam 421810 / hunters="+std::to_string(hunterReady.load())+" npc="+std::to_string(npcReady.load()));
 }

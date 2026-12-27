@@ -1,4 +1,5 @@
 #include "PanelService.h"
+#include "OptionalStartup.h"
 #include "HubWardrobe.h"
 #include "WorldUploadHeap/WorldUploadHeap.h"
 #include <commctrl.h>
@@ -928,7 +929,10 @@ struct Panels {
         auto now=GetTickCount64();
         service.drain();
         if(now>=flushAt){flushHunterLog();flushAt=now+140;}
-        if(!service.stopping)service.scan(now);
+        if(!service.stopping){
+            startup::poll(now);
+            service.scan(now);
+        }
         // Finish a standalone edit before handing off to a late Hub. Never
         // synchronously call the host while holding any plugin lock.
         if(popup.panel && !popup.shown)DestroyWindow(popup.panel);
@@ -964,7 +968,11 @@ struct Panels {
 }
 void panelLoop(){
     SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-    while(!game){EnumWindows(findGame,0);if(!game)Sleep(400);}
+    while(!game){
+        startup::poll(GetTickCount64());
+        EnumWindows(findGame,0);
+        if(!game)Sleep(400);
+    }
     INITCOMMONCONTROLSEX init{sizeof(init),ICC_WIN95_CLASSES};
     InitCommonControlsEx(&init);
     Gdiplus::GdiplusStartupInput input;ULONG_PTR token{};

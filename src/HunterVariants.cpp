@@ -5,6 +5,7 @@
 #include "WorldDiffParts.h"
 #include "safetyhook.hpp"
 #include <fstream>
+#include <sstream>
 #include <thread>
 #include <set>
 #include <tuple>
@@ -56,6 +57,7 @@ struct Table {
     std::vector<Binding> items;
     Clock built{};
     bool online{};
+    bool controllerFirst{};
     uint64_t bucket{};
     const Binding* find(Addr unit) const {
         auto b=std::lower_bound(items.begin(),items.end(),unit,
@@ -123,7 +125,11 @@ bool filter(const Table& t,Addr unit,Addr query,bool visible,Clock now) {
     hits.tested.store(now,std::memory_order_relaxed);
     hits.checks.fetch_add(1,std::memory_order_relaxed);
     bool hide=b->profile->meshes[index].hide;
-    const bool filterHere=b->addFilter && now>=hits.delegatedUntil.load(std::memory_order_relaxed);
+    // During initial registration or a missed PartsV1 refresh we only have
+    // the final upstream result. A disk mask cannot distinguish a controller's
+    // explicit "show" from an ordinary visible mesh. Leave arbitration to AVM.
+    const bool filterHere=b->addFilter && !(t.online && t.controllerFirst) &&
+                          now>=hits.delegatedUntil.load(std::memory_order_relaxed);
     hits.lastOff[index].store(!visible || (hide && filterHere)?now:0,std::memory_order_relaxed);
     if(!visible){
         if(hide)hits.alreadyOff.store(now,std::memory_order_relaxed);
@@ -368,11 +374,23 @@ struct Reader {
         return next;
     }
 };
-bool enabledOnDisk(const fs::path& root) {
+struct VisibilitySettings {
+    bool enabled=true,controllerFirst=false;
+};
+VisibilitySettings visibilitySettings(const fs::path& root,bool controllerLoaded) {
     std::ifstream f(root/L"Settings.cfg");
-    if(!f)return true;
+    if(!f)return {};
     std::string name,key;int ver{};bool on{};
-    return (f>>name>>ver>>key>>on) && name=="WorldDiffSettings" && key=="SET" && on;
+    if(!(f>>name>>ver>>key>>on) || name!="WorldDiffSettings" || key!="SET" || !on)return {false};
+    if(!controllerLoaded || ver<129 || ver>132)return {};
+    // WorldDiff Settings 129..132, SET column 12. Read only this line and
+    // require an explicit opt-out. Column 9 may be the literal "+0".
+    char rest[512]{};
+    if(!f.getline(rest,sizeof(rest)))return {};
+    std::istringstream line(rest);
+    std::string token;
+    for(int i=2;i<=11;i++)if(!(line>>token))return {};
+    return {true,bool(line>>token) && token=="0"};
 }
 void worker() {
     Reader cache;
@@ -384,9 +402,13 @@ void worker() {
             if(r && !r->items.empty()){
                 bool online=GetModuleHandleW(L"WorldDiff.dll")!=nullptr;
                 if(online)connectWorldDiff();
-                if((!online || running(header.load())) && enabledOnDisk(root)){
+                const bool controller=online && (GetModuleHandleW(L"visual_controller_v5.dll") ||
+                                                 GetModuleHandleW(L"MHWI-VisualControllerExtended.dll"));
+                auto settings=online && !running(header.load())?VisibilitySettings{false}:visibilitySettings(root,controller);
+                if(settings.enabled){
                     auto previous=published.load();
                     auto fresh=cache.build(*r,root/L"Presets",online,GetTickCount64(),previous.get());
+                    fresh->controllerFirst=settings.controllerFirst;
                     if(fresh->bucket && !installConsumer(r->base,online) && !warned){
                         log("Hunter WDP: unrecognized visibility consumer, observation only");warned=true;
                     }

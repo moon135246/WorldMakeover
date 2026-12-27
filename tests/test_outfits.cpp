@@ -40,6 +40,58 @@ uint32_t __cdecl queryMock(const parts::Part* item,uint8_t* out,uint32_t n){
     if(item->kind!=parts::Npc || item->part!=1 || n!=2)return 0;
     out[0]=item->actor==1001;out[1]=1;return 1;
 }
+void optionalStartup(){
+    using namespace wm::startup;
+    static unsigned calls;
+    static Result outcome;
+    auto attempt=[](){++calls;return outcome;};
+    Optional a{"test CTC"},b{"test resource"};
+    outcome=Result::noSpace;
+    a.begin(attempt,1000);
+    b.begin(attempt,1000);
+    a.poll(1499);
+    check(calls==2 && a.pending && b.pending,"near allocation failure defers only optional startup");
+    a.poll(1500);
+    outcome=Result::enabled;
+    a.poll(2000);a.poll(2500);
+    check(!a.pending && b.pending && calls==4,"one recovery at 1 s, independent resource retry");
+    b.poll(12625);b.poll(13000);
+    check(!b.pending && calls==5,"recovery after 11.625 s never repeats a successful install");
+    Optional changed{"test changed"},timeout{"test timeout"};
+    outcome=Result::noSpace;
+    changed.begin(attempt,1000);timeout.begin(attempt,1000);
+    timeout.poll(16000);timeout.poll(20999);
+    check(calls==8 && timeout.next==21000,"persistent pressure backs off to 5 s");
+    outcome=Result::unavailable;
+    changed.poll(1500);changed.poll(2000);
+    timeout.poll(121000);
+    check(!changed.pending && !timeout.pending && calls==9,"changed entry and timeout stop without further attempts");
+    Optional failure{"test fault"};
+    failure.begin([]()->Result{throw std::bad_alloc();},1000);
+    check(!failure.pending,"optional setup error cannot take down the panel worker");
+    uint8_t gate[80]{0x8b,0x8b,0xa0,0,0,0,0x8d,0x81,0x6a,0xff,0xff,0xff,
+                     0x83,0xf8,0x32,0x77,0x42,0x48,0x8b,0xcb};
+    constexpr uint8_t step[]{0x48,0x8b,0x01,0x4c,0x8b,0xc7,0x48,0x8b,0xd3,0xff,0x50,0x28};
+    memcpy(gate+0x42,step,sizeof(step));
+    check(nativeNpcPhysics(gate),"unchanged NPC range and controller step");
+    for(size_t i=0;i<0x42+sizeof(step);i++){
+        if(i>=20 && i<0x42)continue;
+        gate[i]^=1;
+        if(nativeNpcPhysics(gate))throw std::runtime_error("modified NPC physics site accepted");
+        gate[i]^=1;
+    }
+    uint8_t entry[40]{0x48,0x89,0x5c,0x24,8,0x48,0x89,0x6c,0x24,0x10};
+    constexpr uint8_t tail[]{0x48,0x83,0xec,0x30,0x80,0xb9,0x7b,0x80,0x20,0,0};
+    memcpy(entry+0x1a,tail,sizeof(tail));
+    check(sameResourceEntry(entry,{0x48,0x89,0x5c,0x24,8}),"original resource entry");
+    Prefix loader{0xe9,1,2,3,4};
+    memcpy(entry,loader.data(),loader.size());
+    check(sameResourceEntry(entry,loader),"existing loader retained");
+    entry[2]^=1;
+    check(!sameResourceEntry(entry,loader),"changed loader destination stops retry");
+    entry[2]^=1;entry[0x1b]^=1;
+    check(!sameResourceEntry(entry,loader),"changed resource tail stops retry");
+}
 void liveMounts(){
     parts::Continuity state;
     check(!state.use(true,false,1,10) && state.use(true,true,1,100) &&
@@ -120,6 +172,7 @@ void mounts() {
 int wmain(int argc,wchar_t** argv) {
     if(argc!=2 || !fs::path(argv[1]).is_absolute()) return 2;
     fixtures(fs::path(argv[1])/L"mixed-wardrobe");
+    optionalStartup();
     auto c=*rules.load();
     auto ice=*findDonor("set:f:pl105_0000"), bath=*findDonor("set:f:pl106_0000");
     auto partial=*findDonor("set:f:pl005_0000");

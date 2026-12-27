@@ -1,4 +1,5 @@
 #include "Makeover.h"
+#include "OptionalStartup.h"
 #include "AsteraFrame.h"
 #include "NpcPose.h"
 #include "MeshReady11.h"
@@ -240,6 +241,32 @@ void dispatchPhysics(SafetyHookContext& ctx) {
        part.chain.resource!=at<Address>(child,0x748) || part.owner!=at<Address>(child,0x548)) return;
     auto actor=hidden.find(part.owner);
     if(actor!=hidden.end() && actor->second.matches(part.owner)) ctx.rcx=150;
+}
+
+// SPL 0.0.8 can temporarily exhaust nearby allocations. A longer detour
+// would cross the range branch, so only accept the original six-byte LEA.
+bool nativeNpcPhysics(const uint8_t* entry) {
+    constexpr uint8_t gate[]{0x8b,0x8b,0xa0,0,0,0,0x8d,0x81,0x6a,0xff,0xff,0xff,
+                             0x83,0xf8,0x32,0x77,0x42,0x48,0x8b,0xcb};
+    constexpr uint8_t step[]{0x48,0x8b,0x01,0x4c,0x8b,0xc7,0x48,0x8b,0xd3,0xff,0x50,0x28};
+    return !memcmp(entry,gate,sizeof(gate)) && !memcmp(entry+0x42,step,sizeof(step));
+}
+startup::Result installNpcPhysics() {
+    using enum startup::Result;
+    auto* entry=reinterpret_cast<uint8_t*>(gameBase+0x1ff713a);
+    if(!nativeNpcPhysics(entry))return unavailable;
+    auto hook=SafetyHookMid::create(entry+6,dispatchPhysics,SafetyHookMid::StartDisabled);
+    if(!hook){
+        auto& error=hook.error();
+        if(error.type==SafetyHookMid::Error::BAD_INLINE_HOOK &&
+           error.inline_hook_error.type==SafetyHookInline::Error::IP_RELATIVE_INSTRUCTION_OUT_OF_RANGE &&
+           error.inline_hook_error.ip==entry+15)return noSpace;
+        return unavailable;
+    }
+    const auto& saved=hook->original_bytes();
+    if(saved.size()!=6 || !nativeNpcPhysics(entry) || memcmp(saved.data(),entry+6,6))return unavailable;
+    physicsHook=std::move(*hook);
+    return physicsHook.enable()?enabled:unavailable;
 }
 
 #include "HunterFace.inl"
@@ -904,15 +931,9 @@ bool installNpcRuntime(uintptr_t base) {
         "Frame update enabled after main entry");
     // Optional and version-checked. An incompatible physics patch must not
     // disable normal equipment, face suppression or built-in CTC updates.
-    if(bytes(0x1ff713a,{0x8b,0x8b,0xa0,0,0,0,0x8d,0x81,0x6a,0xff,0xff,0xff,
-                        0x83,0xf8,0x32,0x77,0x42,0x48,0x8b,0xcb}) &&
-       bytes(0x1ff717c,{0x48,0x8b,0x01,0x4c,0x8b,0xc7,0x48,0x8b,0xd3,0xff,0x50,0x28})) {
-        auto hook=SafetyHookMid::create(reinterpret_cast<void*>(base+0x1ff7140),dispatchPhysics);
-        if(hook) physicsHook=std::move(*hook);
-    }
+    startup::physics.begin(installNpcPhysics,GetTickCount64());
     log(portrait::install()?"Hunter face enabled":"Hunter face unavailable; preserving native appearance");
     log(portrait::evaluationHook?"EffectiveFace V1 active":"EffectiveFace V1 unavailable");
-    log(physicsHook ? "NPC extended CTC enabled" : "NPC extended CTC unavailable; native range only");
     return true;
 }
 }

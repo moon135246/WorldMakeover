@@ -27,6 +27,23 @@ int wmain(int argc,wchar_t** argv)try {
     const auto folder=nativeRoot/L"plugins/WorldDiff/Presets";
     fs::create_directories(folder);
     const auto file=folder/L"pl106_0000.wdp";
+    const auto root=folder.parent_path();
+    auto config=[&](int version,const std::string& fields){
+        std::ofstream(root/L"Settings.cfg")<<"WorldDiffSettings "<<version<<"\nSET "<<fields<<"\n";
+        return visibilitySettings(root,true);
+    };
+    const std::string fields="1 1 0 120 1.1 0 1 0 +0 0 2 ";
+    check(!visibilitySettings(root,true).controllerFirst && !config(132,"0").enabled,"absent settings and pause");
+    for(int version=129;version<=132;++version){
+        check(config(version,fields+"0 1 600 2").controllerFirst && !visibilitySettings(root,false).controllerFirst,
+              "both opt-out and loaded controller required");
+        check(!config(version,fields+"1 0 400 0").controllerFirst,"AVM default priority");
+    }
+    check(!config(128,fields+"0").controllerFirst && !config(133,fields+"0").controllerFirst &&
+          !config(132,fields+"\n0").controllerFirst && !config(132,fields+"0x").controllerFirst &&
+          !config(132,fields+std::string(600,' ')+"0").controllerFirst,
+          "unknown or truncated SET cannot select controller priority");
+    passed("WorldDiff 129-132 priority, +0, pause and late controller load");
     Game g;
     g.reset({300,300,300,512,300});
     auto& p=g.join(7);
@@ -89,10 +106,18 @@ int wmain(int argc,wchar_t** argv)try {
     Header wd{0x34304457,104,GetCurrentProcessId(),8192,1,1,0,0,LONG(GetTickCount()),0};
     header.store(&wd);phase=waist.owner.actor;
     result=reader.build(sharedRequest,folder,true,g.now,result.get(),false);
+    check(!shows(),"default WDP fallback before provider registration");
+    result->controllerFirst=config(132,fields+"0 1 600 2").controllerFirst;
+    check(shows() && !filter(*result,source.unit,source.rows,false,g.now),
+          "upstream show and hide both survive initial registration");
+    result->online=false;
+    check(!shows(),"standalone keeps mixed outfit mask");
+    result->online=true;
     publish(result);
     parts::Batch bridge({mockSubmit,mockTarget});
     appendParts(bridge,g.now);
     check(bridge.send() && submitted==15,"mixed 15 peers");
+    result->controllerFirst=false;
     std::set<uint64_t> serials,units;
     for(auto& item:bridge.entries){
         check(item.resource==source.resource && units.insert(item.context).second &&
@@ -103,6 +128,12 @@ int wmain(int argc,wchar_t** argv)try {
         check(!filter(*result,item.context,source.rows,false,g.now),"upstream hide lost");
     }
     passed("15 actors share geometry, 15 serials and actor-specific live masks, no double clipping");
+    result->controllerFirst=true;
+    check(filter(*result,source.unit,source.rows,true,g.now+400) &&
+          !filter(*result,source.unit,source.rows,false,g.now+400),
+          "expired PartsV1 lease cannot reverse controller priority");
+    result->controllerFirst=visibilitySettings(root,false).controllerFirst;
+    passed("controller priority preserves both upstream results across a PartsV1 gap");
     check(!filter(*result,source.unit,source.rows,true,g.now+400),"expired provider kept transition alive");
     passed("lost heartbeat falls back to saved rule");
     g.leave(7);check(shows(),"expired actor");
