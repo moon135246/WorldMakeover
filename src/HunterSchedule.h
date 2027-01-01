@@ -21,15 +21,24 @@ struct Scheduler {
     struct PreviewUndo {
         Owner owner{};
         Part worn[5]{};
-        Slots originals=follow;
+        Slots originals=follow,issued=follow;
         HeadChange head{};
+        bool sameAvatar(Owner current) const {
+            // Only compare a freshly read preview. The GUI registration can
+            // move without replacing the avatar or any of its equipment.
+            if(!current.scene.preview())return false;
+            current.scene.selection=owner.scene.selection;
+            return current==owner;
+        }
         void remember(const State& a){
+            // A short visible interval can end before the models are readable.
+            if(owner.actor && !a.active() && sameAvatar(a.owner))return;
             *this={};
-            if(!a.owner.token || !a.active() || a.view.unreadable ||
-               a.view.ready!=fullOutfit || a.view.finished!=fullOutfit)return;
+            if(!a.owner.token || !a.active() || a.view.unreadable)return;
             for(int i=0;i<5;i++){
                 auto& l=a.lease[i];
-                if(l.pending || (l.held && a.last[i].id!=l.owned))return;
+                if(l.pending)issued[i]=l.issued;
+                else if(!a.last[i].ready || (l.held && a.last[i].id!=l.owned))return;
                 worn[i]=a.last[i];
                 if(l.held)originals[i]=l.original;
             }
@@ -37,12 +46,16 @@ struct Scheduler {
         }
         void resume(State& a,const Observation& o,Time now){
             if(!owner.actor)return;
-            if(o.owner!=owner){owner={};return;}
+            if(!sameAvatar(o.owner)){owner={};return;}
             if(o.busy || o.mask!=fullOutfit)return;
             owner={};
-            for(int i=0;i<5;i++)
-                if(a.lease[i].held || !worn[i].sameMount(o.parts[i]) ||
-                   worn[i].metadata()!=o.parts[i].metadata())return;
+            for(int i=0;i<5;i++){
+                // A split batch may have mounted the requested model between
+                // the last observation and hiding. Never replay its requests.
+                const auto& p=o.parts[i];
+                if(a.lease[i].held || worn[i].metadata()!=p.metadata() ||
+                   (!worn[i].sameMount(p) && issued[i]!=p.id))return;
+            }
             a.head=head;
             for(int i=0;i<5;i++)if(originals[i]>=0){
                 auto& l=a.lease[i];
@@ -82,7 +95,10 @@ struct Scheduler {
         }
         if(!here.preview())undo.owner={};
         auto area=here.preview()?-1:stageId(base);
-        if(scene!=here || (stage>0 && area>0 && area!=stage)){clear();scene=here;}
+        if(scene!=here || (stage>0 && area>0 && area!=stage)){
+            if(scene.preview() && here.preview())undo.remember(entries[0]);
+            clear();scene=here;
+        }
         if(area>0)stage=area;
         unsigned duplicates=0;
         for(int k=0;k<16;k++){

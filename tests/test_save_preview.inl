@@ -140,5 +140,67 @@ void savePreview(Game& g){
     check(g.view.self<0 && g.clean() && g.calls.size()==1 && g.extra==1,
           "stale call after save preview hid during equip");
     passed("preview hidden mid-batch prevents further accessory and armor dispatches");
+    auto start=[&]{
+        g.reset(wolf);p.equipment(follow);p.layered(follow);
+        put(g.manager,0x50,P{});put(p.actor,0x14,0x13u);
+        g.cfg.self=all(504);g.slow=true;
+    };
+    start();g.stable();g.run(1300);
+    auto priorWindow=g.scheduler.capture[0].owner;
+    put(table,31*8,P{});put(table,22*8,address(window));
+    check(!ownerCurrent(priorWindow),"old GUI registration still usable");
+    g.run(620);g.cfg.self=follow;g.run(1200);
+    check(v.finished==31 && g.clean() && p.getIds()==wolf && g.calls.size()==10,
+          "selector reindex lost preview undo");
+    passed("moving selector keeps original outfit but invalidates stale owner");
+    start();
+    for(int i=0;i<80 && g.calls.size()<2;i++)g.step();
+    check(g.calls.size()==2,"preview batch split");
+    put(p.actor,0x14,0x11u);g.run(500);g.cfg.self=follow;g.run(400);
+    check(g.view.self<0 && g.calls.size()==2,"hidden batch continued");
+    put(p.actor,0x14,0x13u);g.run(1250);
+    check(g.clean() && v.finished==31 && p.getIds()==wolf && g.calls.size()==4,
+          "hidden partial preview lost undo");
+    passed("restore confirmed and just mounted pieces after partial preview hides");
+    start();g.cfg.self={226,226,226,228,226};g.run(1400);
+    auto face=[&]{return currentHead(g.scheduler.capture[0].owner);};
+    check(face()==FacePair{3,401} && v.finished==31,"dedicated preview portrait");
+    put(window,0x14,3u);put(second,0x14,0x13u);
+    g.run(600);g.cfg.self[0]=-1;g.run(800);
+    check(face()==FacePair{7,55} && p.getIds()==Slots{300,226,226,228,226} &&
+          v.original==wolf,"head undo lost native face or hair after GUI change");
+    g.cfg.self=follow;g.run(1100);
+    check(g.clean() && p.getIds()==wolf,"remaining dedicated pieces not restored");
+    passed("selector handoff, single head undo with face and hair, then remaining pieces");
+    start();g.run(1300);
+    put(g.roster,Game::row(0)+8,P{1001});
+    put(second,0x14,3u);put(window,0x14,0x13u);
+    g.cfg.self=follow;g.run(800);
+    check(v.original==all(504) && p.getIds()==all(504) && g.calls.size()==5 && g.clean(),
+          "selector replacement carried undo across records");
+    passed("different record with identical equipment never inherits undo on GUI change");
+    start();g.run(1300);
+    put(p.actor,0x14,0x11u);g.run(460);
+    p.busy(true);put(p.actor,0x14,0x13u);g.run(460);
+    put(p.actor,0x14,0x11u);g.run(460);
+    check(g.calls.size()==5 && g.view.self<0,"dispatched while hidden or busy");
+    g.cfg.self=follow;p.busy(false);put(p.actor,0x14,0x13u);g.run(1300);
+    check(g.clean() && p.getIds()==wolf && v.finished==31 && g.calls.size()==10,
+          "busy preview blink discarded unconsumed undo");
+    passed("repeated empty row and busy preview keep a verified undo until readable");
+    // On title -> save selection the second window can become visible one
+    // poll before the first. The dressed hunter survives both transitions.
+    start();g.helm=true;g.onFace=mountHelm;g.run(1300);
+    put(window,0x14,3u);put(p.actor,0x14,0x11u);g.run(650);
+    put(second,0x14,0x10u);put(p.actor,0x14,0x13u);g.scan();
+    check(g.scheduler.scene.selection.window==address(second) && !v.ready,
+          "did not observe transitional selector");
+    put(window,0x14,0x13u);g.now+=47;g.scan();
+    check(g.scheduler.scene.selection.window==address(window) && g.calls.size()==5,
+          "did not return to main selector");
+    g.run(580);g.cfg.self=follow;g.run(1220);
+    check(g.clean() && p.getIds()==wolf && v.finished==31 && g.calls.size()==10,
+          "two-stage title return lost original IDs");
+    passed("HelmFace preview across title and two selector registrations");
     put(g.globals,0x51c4640,P{});g.me=prior;g.reset();
 }
