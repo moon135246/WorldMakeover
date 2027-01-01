@@ -1,6 +1,6 @@
 [简体中文](使用说明.md) · **English**　|　[Back to the README](../README.en.md)
 
-# World Makeover 1.2.0 user guide
+# World Makeover 1.2.1 user guide
 
 World Makeover changes how characters look on **your screen** in Monster Hunter: World and Iceborne. Equipment stats stay the same, and other players don't need the plugin. This guide covers the Steam release 15.23.00 (421810) on 64-bit Windows.
 
@@ -9,7 +9,7 @@ World Makeover changes how characters look on **your screen** in Monster Hunter:
 ## Installation and upgrades
 
 1. Close the game. If you're upgrading, back up your settings and keep the existing `nativePC/plugins/WorldMakeover` folder. You can continue using your outfit rules, presets, theme and shortcuts.
-2. Download [WorldMakeover-v1.2.0.zip](https://github.com/moon135246/WorldMakeover/releases/download/v1.2.0/WorldMakeover-v1.2.0.zip) from [GitHub Releases](https://github.com/moon135246/WorldMakeover/releases/tag/v1.2.0). The [SHA-256 file](https://github.com/moon135246/WorldMakeover/releases/download/v1.2.0/SHA256SUMS-v1.2.0.txt) lets you verify the ZIP.
+2. Download [WorldMakeover-v1.2.1.zip](https://github.com/moon135246/WorldMakeover/releases/download/v1.2.1/WorldMakeover-v1.2.1.zip) from [GitHub Releases](https://github.com/moon135246/WorldMakeover/releases/tag/v1.2.1). The [SHA-256 file](https://github.com/moon135246/WorldMakeover/releases/download/v1.2.1/SHA256SUMS-v1.2.1.txt) lets you verify the ZIP.
 3. Find the game folder containing `MonsterHunterWorld.exe`. Merge the folders listed below into it, replacing the old plugin files.
 
 | Loader | Folders to copy from the ZIP |
@@ -67,7 +67,7 @@ Switching Hub pages and coming back preserves the target, model type, search, ca
 
 ## Save selection and special headgear
 
-Highlight an existing save slot to preview the full set or individual pieces assigned to **My hunter**. Choose **Follow game** to see the saved appearance again. An empty slot or the title screen ends the preview. The preview does not write to your save.
+Highlight an existing save slot to preview the full set or individual pieces assigned to **My hunter**. Choose **Follow game** to restore the entire outfit here, or click a part on the right to restore just that piece. The preview pauses on an empty slot or the title screen. If you remove the override on an empty slot, highlight your character again to see the result. The preview does not write to your save.
 
 With **MHWI-HelmFace**, some head models attach to the face slot. World Makeover detects this automatically, so you don't need a separate rule.
 

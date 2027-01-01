@@ -4,7 +4,7 @@
 
 **World Makeover** 可以给本地猎人、同场猎人和 NPC 更换整套外观，也可以分别搭配头、身、腕、腰、脚。比如让月辰酒场接待员穿【冰狼】，只把腰换成【浴场】，旁边的斗技场接待员仍穿原装。
 
-**[下载 1.2.0 安装包](https://github.com/moon135246/WorldMakeover/releases/download/v1.2.0/WorldMakeover-v1.2.0.zip)** · [发布说明](https://github.com/moon135246/WorldMakeover/releases/tag/v1.2.0) · [SHA-256](https://github.com/moon135246/WorldMakeover/releases/download/v1.2.0/SHA256SUMS-v1.2.0.txt) · [完整使用说明](发布/使用说明.md) · [更新日志](CHANGELOG.md)
+**[下载 1.2.1 安装包](https://github.com/moon135246/WorldMakeover/releases/download/v1.2.1/WorldMakeover-v1.2.1.zip)** · [发布说明](https://github.com/moon135246/WorldMakeover/releases/tag/v1.2.1) · [SHA-256](https://github.com/moon135246/WorldMakeover/releases/download/v1.2.1/SHA256SUMS-v1.2.1.txt) · [完整使用说明](发布/使用说明.md) · [更新日志](CHANGELOG.md)
 
 **English UI** · In standalone mode, press **PgUp** and click **English** beside the globe. With World Plugin Hub, choose **English** in the Hub or, on older versions, on the World Makeover page.
 
@@ -19,7 +19,7 @@
 ### 1. 安装和打开
 
 1. 确认已安装适用于当前游戏版本的 Stracker's Loader 或启用了 Stracker 兼容层的 Astera Loader。
-2. 退出游戏，在 [Releases](https://github.com/moon135246/WorldMakeover/releases/latest) 下载 `WorldMakeover-v1.2.0.zip`。GitHub 自动提供的 `Source code` 只用于编译。
+2. 退出游戏，在 [Releases](https://github.com/moon135246/WorldMakeover/releases/latest) 下载 `WorldMakeover-v1.2.1.zip`。GitHub 自动提供的 `Source code` 只用于编译。
 3. 将所需目录合并到 `MonsterHunterWorld.exe` 所在目录。**使用 Astera Loader 的玩家**请合并包中的 `nativePC` 和 `AsteraLoader` 两个目录，启用加载器的 `stracker_compat`。普通 Stracker 用户只需要 `nativePC`。确认主插件位于 `nativePC/plugins/WorldMakeover.dll`。
 
 | 使用环境 | 默认打开方式 |
@@ -135,6 +135,8 @@
 - **保留配套的头部显隐文件。** 发布外观时请一并提供对应的 `.evhl`。更换同一套装位置的 MOD 时，也要核对旧文件是否残留。
 
 ## 更新日志
+
+**1.2.1** 修复选档预览无法恢复原装的问题。选中已有存档后，可直接点「恢复跟随游戏」，也可以单独还原某一件。
 
 **1.2.0** 新增 [DX12 上传堆设置](发布/使用说明.md#dx12-上传堆)。默认保留 192 MiB，自动档按预算最高可选 512 MiB。修改后需重启游戏。与差分管理器一起使用时请同时更新两款插件。DX11 和 DX12 都会减少重复的贴图预载，另改善了变身插件优先级和 NPC 扩展物理兼容性。详见[更新日志](CHANGELOG.md)。
 
